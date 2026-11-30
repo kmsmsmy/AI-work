@@ -1,4 +1,4 @@
-"""SSE-AI Lab — 2차 중간발표 전용 시연 화면 (계산은 v29.1 그대로 유지).
+"""SSE-AI Lab — 최종발표 연구 워크플로 시안 (저장 모델은 변경하지 않음).
 
 기존 Colab에서 직접 저장한 SSE_AI_Model_v1.joblib이 이 파일과 같은 폴더에 필요합니다.
 OBELiX 학습 데이터는 '소재 데이터베이스 불러오기'를 눌렀을 때 공식 저장소에서
@@ -22,7 +22,7 @@ import streamlit as st
 from pymatgen.core import Composition
 from sklearn.metrics import mean_absolute_error, r2_score
 
-APP_VERSION = "v29.4"
+APP_VERSION = "v30.0-rc1"
 APP_FILE_TAG = APP_VERSION.replace(".", "_")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -36,7 +36,7 @@ DATASET_PAGE = "https://github.com/NRC-Mila/OBELiX"
 TARGET_COL = "Ionic conductivity (S cm-1)"
 FORMULA_COL = "Reduced Composition"
 
-st.set_page_config(page_title="SSE-AI Lab | 2차 중간발표", page_icon="🔋", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="SSE-AI Lab | 고체전해질 연구 지원", page_icon="🔋", layout="wide", initial_sidebar_state="expanded")
 st.title("🔋 SSE-AI Lab")
 st.caption("고체전해질 이온전도도 예측 · 조성 탐색 · 문헌 분석 · 모델 검증")
 st.caption("연구용 참고 도구입니다. AI 예측값은 실험 측정값이 아니며 정확도가 보장되지 않습니다.")
@@ -348,6 +348,7 @@ if "db_opened" not in st.session_state:
 # 이번 발표에서 직접 설명하는 기능 + 질문에 대비한 문헌 검색/소재 추천만 노출합니다.
 # 실험용 구조 예측/최종 배포 점검/보고서 메뉴는 기존 코드에 보존하되 발표 화면에서는 숨깁니다.
 MIDTERM_MENU = {
+    "home": "🏠 연구 목적 안내",
     "predict": "🔮 AI 이온전도도 예측",
     "simulation": "🧪 조성 변경 시뮬레이션",
     "data_quality": "🧾 문헌 측정값 분석",
@@ -357,21 +358,40 @@ MIDTERM_MENU = {
 V12_MENU = MIDTERM_MENU
 
 if "midterm_nav" not in st.session_state or st.session_state["midterm_nav"] not in MIDTERM_MENU:
-    st.session_state["midterm_nav"] = "predict"
+    st.session_state["midterm_nav"] = "home"
+
+
+def reset_user_inputs():
+    """입력칸·화면 캐시만 초기화하고 저장 모델과 원본 CSV는 건드리지 않는다."""
+    input_keys = [
+        "final_predict_formula", "final_batch_formulas", "v292_base_formula",
+        "v292_source_element", "v292_target_element", "v292_selected_pct",
+        "v12_formula_search", "v27_structure_formula", "v28_formula_ref",
+        "v28_formula_manual", "v9_inspect_formula", "v9_query",
+    ]
+    for key in input_keys:
+        st.session_state.pop(key, None)
+    for key in ["v292_result", "dual_result", "v294_sim_applied", "validation_evaluation"]:
+        st.session_state.pop(key, None)
+    st.session_state["results"] = []
+    st.session_state["v293_sim_preset"] = "직접 입력"
+    st.session_state["midterm_nav"] = "home"
+
 
 with st.sidebar:
     st.markdown("## 🔋 SSE-AI Lab")
-    st.caption(f"2차 중간발표 · 발표 순서대로 구성 · {APP_VERSION}")
+    st.caption(f"최종 연구 발표용 · {APP_VERSION}")
+    st.button("↺ 입력값·비교목록 초기화", on_click=reset_user_inputs, use_container_width=True, help="화학식 입력과 현재 결과만 지웁니다. 저장된 모델/데이터 파일은 변경하지 않습니다.")
     st.divider()
     selected_page = st.radio(
-        "발표 화면 선택",
+        "연구 기능 선택",
         options=list(MIDTERM_MENU),
         format_func=lambda page: MIDTERM_MENU[page],
         key="midterm_nav",
         label_visibility="collapsed",
     )
     st.divider()
-    st.caption("2차 중간발표 · 핵심 기능 5개")
+    st.caption("연구 안내 + 핵심 분석 기능 5개")
     with st.expander("ℹ️ 데이터·모델 상태와 주의사항", expanded=False):
         st.caption("52개 원소 조성 특징 모델 연결")
         st.caption("59개 특징 모델 연결" if MODEL_V2_PATH.is_file() else "⚠️ v2 모델 파일 필요")
@@ -387,64 +407,96 @@ def v12_go_to(page_id: str):
 
 
 if selected_page == "home":
-    st.subheader("2차 중간발표 | 구현 기능과 모델 검증")
+    st.subheader("🏠 어떤 연구 문제를 해결하고 싶나요?")
     st.write(
-        "**고체전해질의 화학식을 입력하면 이온전도도를 예측하는 AI 웹 앱**입니다. "
-        "이번 발표에서는 지난 발표 이후 구현한 **조성 시뮬레이션과 범용 원소 치환, 반복 측정값 분석, "
-        "학습 방식 비교와 교차검증**을 실제 화면으로 보여줍니다."
+        "**SSE-AI Lab은 고체전해질 후보 탐색을 돕는 연구용 도구입니다.** "
+        "화학식으로 전도도를 예측한 뒤, 원소 치환·문헌 실험값·모델 검증·결정구조 정보를 "
+        "각각의 근거와 한계까지 확인할 수 있습니다."
     )
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("유효 실험 측정 기록", "449건")
-    c2.metric("서로 다른 조성", "362종")
-    c3.metric("반복 측정 조성", "55종")
-    c4.metric("검증 방식", "5겹 교차검증")
-    st.caption("기존 OBELiX 학습 자료의 데이터 분석 결과입니다. 449건은 새로 확보한 데이터 수가 아닙니다.")
-
-    st.markdown("### 발표 시연 순서")
+    st.info("사용 순서: **연구 질문 선택 → 화학식 직접 입력 → 계산/자료 확인 → 결과 해석 → 논문·실험으로 검증**")
+    st.markdown("### 연구 상황에 맞는 기능 선택")
     tasks = [
-        ("predict", "1. 화학식으로 전도도 예측", "Li6PS5Cl을 입력하고 '이온전도도 예측'을 누릅니다. AI 추정치와 문헌 측정값을 구별합니다."),
-        ("simulation", "2. Cl/Br 치환 21개 조성 비교", "Br 50%를 고르고 21개 조성 분석 버튼을 누릅니다. 곡선은 모델 예측이며 실험값이 아닙니다."),
-        ("general_substitution", "추가. 범용 원소 치환 21개 조성", "Li10Ge(PS6)2를 예시로 치환 원소를 선택해 21개 조성을 예측합니다. 실험·합성 가능성은 보장하지 않습니다."),
-        ("data_quality", "3. 같은 조성의 다른 측정값", "원본 데이터 분석 버튼을 누른 뒤 Li6PS5Cl을 검색합니다. 논문별 측정값과 62배 차이를 설명합니다."),
-        ("evaluation", "4. 내부 검증과 공식 테스트", "354건 학습·95건 검증과 별도 공식 테스트 109건의 의미를 구분합니다."),
-        ("cv_review", "5. A·B·C 학습 방식 교차검증", "조성·논문을 함께 분리한 검증을 골라 MAE·R²를 비교합니다."),
-        ("structure", "6. 같은 화학식의 다른 결정구조", "Li7La3Zr2O12를 검색해 같은 조성에서 공간군 2종을 확인합니다."),
+        ("predict", "여러 고체전해질 중 어떤 소재를 먼저 검토할까?", "화학식별 AI 예측값을 비교합니다. 문헌·실험 검증 전 후보를 추리는 용도입니다.", "1. 화학식 입력 → 2. 예측 → 3. 결과 비교"),
+        ("simulation", "원소를 치환하면 예상 전도도가 어떻게 변할까?", "5% 간격으로 21개 가상 조성을 생성하고 v1·v2의 경향을 확인합니다.", "1. 화학식 입력 → 2. 치환 원소 설정 → 3. 21개 조성 비교"),
+        ("data_quality", "같은 조성인데 왜 논문마다 실험값이 다를까?", "측정값 차이·논문 출처·반복 측정 순위를 확인해 추가 검토 대상을 찾습니다.", "1. 원본 분석 → 2. 조성 검색 → 3. DOI·통계 확인"),
+        ("validation", "AI 예측값을 얼마나 신뢰할 수 있을까?", "기존 내부 검증·별도 공식 테스트·조성 및 DOI 분리 5겹 교차검증을 구별합니다.", "1. 지표 이해 → 2. 검증 분리 → 3. 오차 분석"),
+        ("structure", "같은 화학식이라도 결정구조가 다를 수 있을까?", "공간군·격자상수·CIF 처리 상태와 구조 특징 실험 결과를 살펴봅니다.", "1. 조성 검색 → 2. 구조 기록 → 3. 모델 실험 확인"),
     ]
-    for idx in range(0,len(tasks),2):
-        cols = st.columns(2, gap="large")
-        for col, (page_id,title,desc) in zip(cols,tasks[idx:idx+2]):
-            with col:
-                with st.container(border=True):
-                    st.markdown(f"**{title}**")
-                    st.caption(desc)
-                    st.button("이 화면 열기", key=f"midterm_open_{page_id}",
-                              on_click=v12_go_to, args=(page_id,), use_container_width=True)
-    with st.expander("지난 발표에서 개발한 기능 — 참고 시연"):
-        c1,c2=st.columns(2)
-        c1.button("문헌 검색 열기", key="midterm_go_database", on_click=v12_go_to, args=("database",),use_container_width=True)
-        c2.button("소재 추천 열기", key="midterm_go_recommend", on_click=v12_go_to, args=("recommend",),use_container_width=True)
-    st.warning(
-        "**이번 발표의 결론:** 데이터 품질과 검증 방식을 개선하고 A·B·C 모델을 비교했지만, "
-        "예측 정확도의 일관된 향상은 확인되지 않았습니다. AI는 합성 전 후보 탐색을 돕는 보조 도구입니다."
-    )
+    for page_id, question, purpose, steps in tasks:
+        with st.container(border=True):
+            col_text, col_button = st.columns([5, 1], gap="medium")
+            with col_text:
+                st.markdown(f"**{question}**")
+                st.caption(purpose)
+                st.caption(f"사용 흐름: {steps}")
+            with col_button:
+                st.button("열기", key=f"final_home_open_{page_id}",
+                          on_click=v12_go_to, args=(page_id,), use_container_width=True)
+    st.markdown("### 연구에 사용한 자료와 검증 원칙")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("원본 학습 기록", "478건")
+    c2.metric("유효 전도도 기록", "449건")
+    c3.metric("서로 다른 조성", "362종")
+    c4.metric("반복 측정 조성", "55종")
+    st.caption("OBELiX 원본 학습 자료 분석 결과입니다. 449건은 새로 추가한 자료가 아니며 별도 테스트 기록을 합치지 않았습니다.")
+    with st.expander("📄 최종 논문과 발표를 위한 연구 설계 개요", expanded=False):
+        st.markdown("""
+        **연구 질문:** 조성 기반 AI로 후보를 신속하게 탐색할 수 있는가? 그 예측의 한계는 무엇인가?  
+        **데이터:** OBELiX 학습 기록 478건 중 유효한 이온전도도 449건을 분석한 기존 실험 자료  
+        **예측 모델:** 원소 조성비 52개(v1), 물성 특징 추가 59개(v2) 저장 모델  
+        **검증:** 기존 내부 검증 95건, 별도 공식 테스트 기록 109건, 조성·DOI 연결 분리 5겹 교차검증(과거 실험 결과)  
+        **결과 해석:** MAE(log₁₀), R², 조성별 측정값 차이, 원소 치환에 따른 **예측** 경향  
+        **한계:** 측정 온도·제조 조건·실제 결정구조·합성 가능성을 충분히 반영하지 못함
+        """)
+        st.warning("본 앱의 그래프는 실험 검증을 대신하지 않습니다. 서로 다른 검증 방식의 점수를 모델 성능 향상 증거로 직접 비교하지 마세요.")
+    st.link_button("📖 OBELiX 데이터 출처 확인", DATASET_PAGE, use_container_width=False)
 
 if selected_page == "predict":
-    st.write("화학식을 입력하면 기존 AI 모델이 이온전도도를 예측합니다. 여러 소재를 예측하면 아래에서 비교할 수 있습니다.")
+    st.info("**왜 만들었나요?** 실제 합성 전에 여러 고체전해질 후보의 예상 이온전도도를 빠르게 비교하고, 후속 문헌 검토·실험 대상 선정을 돕기 위해 개발했습니다.")
+    st.write("화학식을 직접 입력한 뒤 예측 버튼을 누르세요. 모델이 산출한 값은 실험 측정값이 아닙니다.")
     left, right = st.columns([2, 1], gap="large")
     with left:
         st.subheader("1. 화학식 입력 및 AI 예측")
         st.caption("일반 숫자·아래첨자·대문자·소문자 모두 입력할 수 있습니다. 예: `Li₆PS₅Cl`, `li6ps5cl`, `LI6PS5CL`.")
         with st.form("prediction_form"):
             formula = st.text_input(
-                "전해질 화학식", "Li6PS5Cl",
+                "전해질 화학식", value="",
+                placeholder="여기에 직접 입력하세요 (예: Li6PS5Cl)",
                 help="아래첨자·일반 숫자·대소문자 혼용 가능. 예: Li₆PS₅Cl, li6ps5cl, LI6PS5CL",
+                key="final_predict_formula",
             )
             submitted = st.form_submit_button("🔎 이온전도도 예측", use_container_width=True)
     with right:
         st.subheader("모델 정보")
         st.metric("사용 중인 모델", "Extra Trees")
         st.metric("입력 특징", f"{len(feature_columns)}개")
-        st.caption("원소 조성비를 사용하는 v1 모델입니다.")
+        st.caption("원소 조성비를 사용하는 v1 모델입니다. 실제 실험·측정 조건을 입력받는 모델은 아닙니다.")
+
+    with st.expander("여러 화학식을 한꺼번에 비교하기", expanded=False):
+        st.caption("한 줄에 하나씩 입력하세요(최대 12개). 예시 자동 입력은 하지 않습니다.")
+        with st.form("final_batch_prediction_form"):
+            batch_text = st.text_area("비교할 화학식", value="", height=135,
+                                      placeholder="화학식을 줄마다 하나씩 입력하세요", key="final_batch_formulas")
+            batch_submitted = st.form_submit_button("📊 여러 소재 예측·비교", use_container_width=True)
+        if batch_submitted:
+            batch_formulas = [value.strip() for value in batch_text.splitlines() if value.strip()]
+            if not batch_formulas:
+                st.warning("비교할 화학식을 입력해주세요.")
+            elif len(batch_formulas) > 12:
+                st.warning("한 번에 최대 12개 조성만 비교할 수 있습니다.")
+            else:
+                errors = []
+                completed = 0
+                for formula_item in batch_formulas:
+                    try:
+                        add_prediction(formula_item)
+                        completed += 1
+                    except Exception as exc:
+                        errors.append(f"{formula_item}: {exc}")
+                if completed:
+                    st.success(f"{completed}건의 예측을 비교 목록에 추가했습니다.")
+                if errors:
+                    st.warning("일부 입력은 처리하지 못했습니다. " + " | ".join(errors[:3]))
 
     if submitted:
         try:
@@ -500,7 +552,17 @@ if selected_page == "predict":
         fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(data["formula"].tolist())))
         fig.update_layout(height=max(310, 65 * len(data) + 140), margin=dict(l=10, r=35, t=55, b=20))
         st.plotly_chart(fig, use_container_width=True)
-        st.caption("오른쪽에 있는 점일수록 예측 이온전도도가 높습니다. 점 옆에는 실제 S/cm 단위의 예측값을 표기했습니다.")
+        st.caption("오른쪽에 있는 점일수록 AI **예측** 이온전도도가 높습니다. 점 옆의 값은 실험값이 아닙니다.")
+        if len(data) >= 2:
+            best, worst = data.iloc[0], data.iloc[-1]
+            ratio = float(best["conductivity_S_per_cm"] / worst["conductivity_S_per_cm"])
+            st.info(f"**자동 결과 해석:** 입력한 {len(data)}개 소재 중 모델이 가장 높게 예측한 것은 "
+                    f"**{best['formula']}** ({best['conductivity_S_per_cm']:.3e} S/cm)입니다. "
+                    f"가장 낮은 예측값과의 차이는 약 **{ratio:.1f}배**입니다. "
+                    "이는 해당 모델의 후보 순위이며 실제 실험 순위나 합성 가능성을 보증하지 않습니다.")
+        else:
+            st.info("**결과 해석:** 위 수치는 52개 원소 조성비를 이용한 v1 모델의 추정치입니다. "
+                    "실제 결정상·측정 조건·전하 균형은 포함하지 않습니다. 다른 소재를 입력하면 비교할 수 있습니다.")
 
         with st.expander("결과 저장·비교 목록 관리", expanded=False):
             st.download_button(
@@ -816,7 +878,7 @@ if selected_page == "analysis":
     )
     with st.form("similarity_form"):
         query_formula = st.text_input(
-            "분석할 전해질 화학식", value="Li6PS5Cl", key="analysis_formula",
+            "분석할 전해질 화학식", value="", placeholder="직접 입력하세요", key="analysis_formula",
             help="예: Li6PS5Cl, Li3PS4, Li7La3Zr2O12",
         )
         neighbor_count = st.selectbox("표시할 유사 소재 수", [5, 8, 10], index=0)
@@ -878,12 +940,27 @@ if selected_page == "analysis":
 
 if selected_page == "validation":
     st.subheader("📈 AI 모델 성능 검증")
+    st.info("**왜 만들었나요?** 예측이 잘 맞는 사례만 보여주면 모델의 한계를 알기 어렵습니다. "
+            "개발용 내부 검증, 별도 공식 테스트, 조성·논문 분리 교차검증을 구분해 모델의 일반화 가능성과 오차를 평가합니다.")
     st.caption("내부 검증·공식 테스트·교차검증은 평가 자료와 목적이 다르므로 숫자만으로 모델 순위를 판단하지 않습니다.")
     vcol1, vcol2, vcol3 = st.columns(3)
     vcol1.metric("과거 내부 검증 MAE", "0.596", help="기존 v1 모델 · 개발 과정의 95건")
     vcol2.metric("과거 공식 테스트 MAE", "1.522", help="기존 v1 모델 · 별도 평가 가능 109건")
     vcol3.metric("교차검증 A 모델 MAE", "1.289", help="개발용 449건 · 조성+DOI 연결 분리")
     st.caption("세 수치는 서로 다른 검증 절차의 기록이며 동일한 테스트 데이터에서 얻은 직접 비교 결과가 아닙니다.")
+    st.write("**검증 결과 핵심:** 기존 개발 과정 내부 검증에서 MAE(log₁₀) 0.596이었으나, 별도 OBELiX 공식 테스트 기록에서는 1.522로 커졌습니다. "
+             "따라서 정확도가 충분히 높다고 주장하기보다, 조성·논문으로 연결된 기록이 학습과 검증에 겹치지 않도록 분리해 다시 평가하는 것이 핵심입니다.")
+    with st.expander("📐 5겹 교차검증을 그림으로 이해하기 · 먼저 보기", expanded=False):
+        st.markdown("**핵심 원리:** 데이터를 5개 그룹으로 나누고, 매번 4개 그룹으로 학습한 뒤 남은 1개 그룹으로 평가합니다.")
+        explanation = pd.DataFrame([
+            {"반복": f"{k+1}회", **{f"그룹 {j+1}": "🟩 검증" if j == k else "⬜ 학습" for j in range(5)}}
+            for k in range(5)
+        ])
+        st.dataframe(explanation, use_container_width=True, hide_index=True)
+        st.caption("위 표는 개념도입니다. 실제 5겹 자료는 그룹 크기가 같지 않으며, 같은 조성 또는 논문(DOI)으로 연결된 기록을 같은 그룹으로 묶는 엄격한 방법도 비교했습니다.")
+        st.write("**MAE(log₁₀):** 예측과 실제값의 평균 절대 로그 오차(낮을수록 좋음). "
+                 "**R²:** 실제값의 변동을 얼마나 설명하는지 나타내는 지표로, 1에 가까울수록 좋고 0보다 작을 수도 있습니다.")
+        st.warning("과거 내부 검증(95건)과 공식 테스트(109건)는 점수 산정에 사용한 데이터가 달라서 공정한 A/B 성능 비교가 아닙니다. 공식 테스트는 현재 이 화면에서 재실행하지 않습니다.")
     validation_view = st.radio(
         "확인할 검증 결과", ["cv", "internal"],
         format_func=lambda v: "A·B·C 교차검증" if v == "cv" else "기존 모델 내부 검증 · 공식 테스트 설명",
@@ -1015,7 +1092,7 @@ if selected_page == "compare":
 
             with st.form("compare_models_form"):
                 compare_formula = st.text_input(
-                    "비교할 고체전해질 화학식", value="Li6PS5Cl",
+                    "비교할 고체전해질 화학식", value="", placeholder="직접 입력하세요",
                     help="Li6PS5Cl, Li3PS4, Li7La3Zr2O12 등을 입력해보세요.",
                     key="dual_formula",
                 )
@@ -1486,7 +1563,7 @@ def v292_substitution_predict(base_formula: str, source: str, target: str,
 # v29.4: '직접 입력'은 예시를 그대로 보여주지 않고 빈 입력란에서 시작합니다.
 # 기존 예시 2개는 그대로 유지하며, 선택을 바꿀 때 이전 결과도 초기화합니다.
 def v294_apply_substitution_preset():
-    preset = st.session_state.get("v293_sim_preset", "Cl → Br · PPT 사례")
+    preset = st.session_state.get("v293_sim_preset", "직접 입력")
     defaults = {
         "Cl → Br · PPT 사례": ("Li6PS5Cl", "Cl", "Br"),
         "Ge → Sn · 추가 사례": ("Li10Ge(PS6)2", "Ge", "Sn"),
@@ -1508,9 +1585,12 @@ def v294_apply_substitution_preset():
 
 if selected_page == "simulation":
     st.subheader("🧪 조성 변경 시뮬레이션")
-    st.write("화학식과 치환 원소를 선택하면 5% 간격의 가상 조성 21개에 대해 AI 예측 경향을 비교합니다.")
+    st.info("**왜 만들었나요?** 가능한 치환 조성을 하나씩 입력하는 수고를 줄이고, 실험 전에 원소 치환에 따른 전도도 **예측 경향**을 탐색하기 위한 기능입니다. "
+            "화학식과 치환 원소를 정하면 0~100%를 5% 간격으로 나눈 21개 가상 조성을 자동 비교합니다.")
+    st.caption("v1 = 원소 조성비 52개 특징 모델 · v2 = 원소 조성비 52개 + 원소 물성 7개(총 59개) 특징 모델. "
+               "v2가 더 정확하다고 가정하지 않습니다.")
     if "v293_sim_preset" not in st.session_state:
-        st.session_state["v293_sim_preset"] = "Cl → Br · PPT 사례"
+        st.session_state["v293_sim_preset"] = "직접 입력"
     # v29.3에서 업데이트한 기존 세션도 새 모드 초기화를 한 번 거칩니다.
     if st.session_state.get("v294_sim_applied") != st.session_state["v293_sim_preset"]:
         v294_apply_substitution_preset()
@@ -1560,12 +1640,17 @@ if selected_page == "simulation":
                 left, right = st.columns(2)
                 with left:
                     if st.session_state.get("v292_source_element") not in base_elements:
-                        st.session_state["v292_source_element"] = base_elements[0]
-                    source_index = base_elements.index("Cl") if "Cl" in base_elements else 0
+                        preferred_source = next((el for el in ("Cl", "Ge", "Br", "Sn") if el in base_elements), None)
+                        if preferred_source is None:
+                            preferred_source = next((el for el in base_elements if el not in ("Li", "P", "S", "O")), base_elements[0])
+                        st.session_state["v292_source_element"] = preferred_source
+                    source_index = base_elements.index(st.session_state["v292_source_element"])
                     source = st.selectbox(
                         "기존 원소 (치환할 원소)", base_elements,
                         index=source_index, key="v292_source_element",
                     )
+                    if source == "Li":
+                        st.warning("현재 Li(리튬)를 치환하도록 선택했습니다. Cl→Br 등의 음이온 치환을 원한다면 기존 원소를 Cl로 변경하세요. Li 치환은 리튬 함량을 바꿉니다.")
                 with right:
                     targets = [el for el in supported if el != source]
                     if st.session_state.get("v292_target_element") not in targets:
@@ -1647,6 +1732,19 @@ if selected_page == "simulation":
                         top = data.loc[data[axis].idxmax()]
                         col.metric(f"{model_name} · 전체 21개 중 최고 예측 비율", f"{int(top['치환 비율 (%)'])}%")
                         col.caption(f"{top['화학식']} · {top[axis]:.3e} S/cm")
+                    top1 = data.loc[data["v1 예측 이온전도도 (S/cm)"].idxmax()]
+                    top2 = data.loc[data["v2 예측 이온전도도 (S/cm)"].idxmax()]
+                    original = data.loc[data["치환 비율 (%)"] == 0].iloc[0]
+                    last = data.loc[data["치환 비율 (%)"] == 100].iloc[0]
+                    msg = (f"**자동 해석:** 슬라이더의 {selected_pct}%는 현재 선택한 조성이고, "
+                           f"아래 최고 예측 비율은 21개 전체를 비교한 결과입니다. "
+                           f"v1은 **{int(top1['치환 비율 (%)'])}%**, v2는 **{int(top2['치환 비율 (%)'])}%**에서 최고값을 예측했습니다. "
+                           f"0→100% 치환 시 v1 예측은 {original['v1 예측 이온전도도 (S/cm)']:.2e}에서 "
+                           f"{last['v1 예측 이온전도도 (S/cm)']:.2e} S/cm로 변합니다. "
+                           "이는 모델의 가상 탐색 결과이며 실제 최적 조성·합성 가능성이나 실험 정확도는 아닙니다.")
+                    st.info(msg)
+                    if int(top1['치환 비율 (%)']) != int(top2['치환 비율 (%)']):
+                        st.caption("두 모델의 최고 예측 비율이 다릅니다. 특징 구성이 달라 추정 경향이 달라질 수 있으므로, 어느 쪽이 맞는지는 별도 측정이 필요합니다.")
                     with st.expander("전체 21개 가상 조성·CSV 다운로드", expanded=False):
                         st.markdown("#### 전체 21개 가상 조성 비교표")
                         view = data.copy()
@@ -1768,7 +1866,7 @@ if selected_page == "interpretation":
             st.markdown("#### 1. 화학식 하나의 예측 결과 분석")
             with st.form("v9_interpretation_form"):
                 inspect_formula = st.text_input(
-                    "해석할 고체전해질 화학식", value="Li6PS5Cl0.5Br0.5",
+                    "해석할 고체전해질 화학식", value="", placeholder="직접 입력하세요",
                     help="예시: Li6PS5Cl, Li6PS5Cl0.5Br0.5, Li6PS5Br, Li3PS4"
                 )
                 inspect_click = st.form_submit_button("🔍 예측값과 학습 조성 분석", use_container_width=True)
@@ -2494,10 +2592,9 @@ def v12_check_split_overlap() -> dict:
 
 if selected_page == "data_quality":
     st.subheader("🧾 데이터 품질 · 동일 조성의 반복 측정값 분석")
-    st.write(
-        "동일 화학식의 측정값 차이에 대한 발표 피드백을 분석합니다. "
-        "원래의 실험 기록과 논문 DOI를 보존하면서 통계만 계산합니다."
-    )
+    st.info("**왜 만들었나요?** 같은 화학식에서도 문헌마다 전도도 측정값이 다를 수 있습니다. "
+            "자료를 무작정 합치지 않고 개별 실험값·논문 DOI·차이의 크기를 확인해 데이터 신뢰성을 검토하기 위한 기능입니다.")
+    st.write("원본 실험값과 논문 출처를 보존하면서 반복 측정 조성을 검색하고, 검토할 조성을 순위로 찾아볼 수 있습니다.")
     st.caption("원본 실험값과 논문 DOI를 조회합니다. 로그 중앙값은 기존 AI 모델에 적용되지 않은 분석용 대표값입니다.")
     st.caption("데이터: OBELiX 공식 **학습** CSV만 사용 · 공식 테스트셋은 불러오지 않음 · 단위 S/cm")
 
@@ -2545,7 +2642,7 @@ if selected_page == "data_quality":
         )
         formula_search = st.text_input(
             "분석할 화학식 (정확한 조성 검색)",
-            value="Li6PS5Cl",
+            value="",
             placeholder="예: Li6PS5Cl 또는 Li10Ge(PS6)2",
             key="v12_formula_search",
         )
@@ -2620,10 +2717,13 @@ if selected_page == "data_quality":
                 if "논문 링크" in detailed.columns else {}
             )
             st.dataframe(detailed, use_container_width=True, hide_index=True, column_config=config)
-            st.caption(
-                "문헌 실험 측정값과 논문 출처를 보여주는 분석 화면입니다. "
-                "AI 예측값이나 동일한 결정구조라는 증거는 아닙니다."
+            st.info(
+                "**그래프 읽는 법:** 각 점은 각각의 문헌 **실험 측정값**, 노란 점선은 **로그 중앙값**입니다. "
+                f"현재 검색 조성은 {count}건의 측정 기록이 있으며 "
+                + (f"최댓값/최솟값 차이가 약 {ratio:.1f}배입니다. " if count >= 2 else "반복 측정 비교는 불가능합니다. ")
+                + "이 기능은 측정 조건 차이의 *원인*을 자동으로 확정하지 않으며 AI 예측값을 표시하는 그래프도 아닙니다."
             )
+            st.caption("아래 표의 DOI 링크로 출처를 확인할 수 있습니다. 동일 화학식이라고 측정 시료의 결정구조까지 동일한 것은 아닙니다.")
 
 
         with st.expander("반복 측정 조성 순위표 · 연구용 상세", expanded=False):
@@ -2947,6 +3047,10 @@ def v27_composition_key(formula):
 
 
 if selected_page == "structure":
+    st.info("**왜 만들었나요?** 화학식만으로는 이온이 이동하는 통로와 결정 대칭성을 알 수 없습니다. "
+            "같은 조성의 공간군·격자상수·논문 구조 기록을 비교하고 구조 특징을 AI에 넣었을 때의 연구 결과를 살펴보기 위해 개발했습니다.")
+    st.caption("**CIF(Crystallographic Information File, 씨아이에프)**는 격자와 원자 배열 등 결정구조 정보를 담는 파일 형식입니다. "
+               "CIF 처리 완료는 실제 전도도 측정 시료와 구조가 일치한다는 증거가 아닙니다.")
     st.subheader('🧬 결정구조 정보와 구조 기반 예측 가능성')
     st.write('동일 화학식에서도 공간군과 격자 정보가 다를 수 있습니다. 문헌 구조 기록을 비교하고 연구용 모델의 교차검증 결과를 확인합니다.')
     st.caption("현재 화학식 예측 모델은 결정구조를 입력받지 않습니다. 구조 특징 모델은 별도 사전 검증 결과로만 보여줍니다.")
@@ -2969,16 +3073,20 @@ if selected_page == "structure":
 
         st.markdown('### 2. 관심 화학식의 구조 기록 살펴보기')
         st.caption('예시: Li7La3Zr2O12 (동일 조성에서 다른 공간군 기록) · Li3PS4 · Li6PS5Cl. 일반 숫자·아래첨자·대소문자 입력을 지원합니다.')
-        inp = st.text_input('구조 기록을 찾아볼 화학식', value='Li7La3Zr2O12', key='v27_structure_formula')
-        try:
-            ckey = v27_composition_key(inp)
-            matches = v27_catalog[v27_catalog['composition_key'] == ckey].copy()
-        except Exception as exc:
-            st.error('화학식 해석 실패: ' + str(exc))
+        inp = st.text_input('구조 기록을 찾아볼 화학식', value='', placeholder='직접 입력 (예: Li7La3Zr2O12)', key='v27_structure_formula')
+        if not inp.strip():
             matches = pd.DataFrame()
-        if matches.empty:
-            st.info('현재 보관된 449개 개발 기록에는 이 원소 조성과 일치하는 구조가 없습니다. 구조값을 임의로 채우지 않습니다.')
+            st.info('관심 있는 화학식을 직접 입력하면, 해당 조성의 문헌별 결정구조가 아래에 나타납니다.')
         else:
+            try:
+                ckey = v27_composition_key(inp)
+                matches = v27_catalog[v27_catalog['composition_key'] == ckey].copy()
+            except Exception as exc:
+                st.error('화학식 해석 실패: ' + str(exc))
+                matches = pd.DataFrame()
+            if matches.empty:
+                st.info('현재 보관된 449개 개발 기록에는 이 원소 조성과 일치하는 구조가 없습니다. 구조값을 임의로 채우지 않습니다.')
+        if not matches.empty:
             m1, m2, m3 = st.columns(3)
             m1.metric('같은 조성의 문헌 기록', f'{len(matches)}건')
             m2.metric('서로 다른 공간군', f"{matches['spacegroup_number'].nunique()}종")
@@ -3128,7 +3236,7 @@ if selected_page == 'structure_pilot':
             mode=st.radio('구조 정보 입력 방식', ['문헌 구조 기록을 참고용으로 선택','실제 시료의 구조값을 직접 입력'],horizontal=False,key='v28_input_mode')
             formula='Li7La3Zr2O12';structure=None
             if mode=='문헌 구조 기록을 참고용으로 선택':
-                ftext=st.text_input('화학식 검색 (아래첨자·대소문자 허용)',value='Li7La3Zr2O12',key='v28_formula_ref')
+                ftext=st.text_input('화학식 검색 (아래첨자·대소문자 허용)',value='',placeholder='화학식을 직접 입력하세요',key='v28_formula_ref')
                 try:
                     cat,_,_=v27_load_structure_data()
                     compkey=v27_composition_key(ftext)
@@ -3147,7 +3255,7 @@ if selected_page == 'structure_pilot':
                 else:
                     st.info('현재 개발 자료에서 동일 조성의 구조 기록을 찾지 못했어. 직접 입력 모드를 사용하고 실제 구조 출처를 확인해 주세요.')
             else:
-                formula=st.text_input('대상 소재 화학식',value='Li7La3Zr2O12',key='v28_formula_manual')
+                formula=st.text_input('대상 소재 화학식',value='',placeholder='화학식을 직접 입력하세요',key='v28_formula_manual')
                 st.caption('아래 값은 실제 시료의 XRD/CIF 등 신뢰할 수 있는 측정 자료에서 확인한 값만 입력해 주세요. 임의의 구조값을 생성하지 마세요.')
                 fcols=st.columns(4)
                 default={'a':13.,'b':13.,'c':13.,'alpha':90.,'beta':90.,'gamma':90.,'Z':8.}
