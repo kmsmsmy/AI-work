@@ -11,6 +11,7 @@ https://github.com/NRC-Mila/OBELiX
 from __future__ import annotations
 
 import io
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -18,11 +19,12 @@ import joblib
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 from pymatgen.core import Composition
 from sklearn.metrics import mean_absolute_error, r2_score
 
-APP_VERSION = "v30.1-research"
+APP_VERSION = "v30.2-research"
 APP_FILE_TAG = APP_VERSION.replace(".", "_")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -78,6 +80,9 @@ _PERIODIC_SYMBOLS = frozenset('''H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K
 _COMMON_SSE_ELEMENTS = frozenset('Li P S O Cl Br I La Zr Y Ge Si B N Na K Ti Al Nb Ta Sn In F Mg Ca Cu Fe Co Mn Zn H C Se As W Ba Sr Sc Sb Ga'.split())
 _RARE_RADIOACTIVE = frozenset('Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og Pm Tc'.split())
 _SUBSCRIPT_DIGITS = str.maketrans('₀₁₂₃₄₅₆₇₈₉', '0123456789')
+# 화학식 검색의 원소 필터에서는 입력 대소문자를 무시하고 표준 원소 기호로 변환합니다.
+_ELEMENT_SYMBOL_BY_CASEFOLD = {symbol.casefold(): symbol for symbol in _PERIODIC_SYMBOLS}
+
 
 
 def _plain_formula_characters(raw: str) -> str:
@@ -358,6 +363,149 @@ def add_prediction(formula: str):
     return result
 
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# v30.2 · 연구용 단일 워크스페이스: AI 예측 / OBELiX 학습 문헌 기록 / 통합 CSV
+# 이 모듈은 저장된 AI 모델을 재학습하지 않고 테스트 데이터도 읽지 않습니다.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def research_composition_key(formula: str) -> tuple:
+    """입력 순서나 괄호 표기에 관계없이 원소 원자분율로 같은 조성을 찾습니다.
+
+    구조, 상, 합성 및 측정 조건이 동일하다는 뜻이 *아닙니다*.
+    기존 v12 문헌 분석에서 채택한 소수 9자리 정규화와 동일합니다.
+    """
+    comp = Composition(str(formula).strip())
+    total = float(comp.num_atoms)
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("유효하지 않은 원자 수")
+    parts = []
+    for element, amount in comp.items():
+        frac = float(amount) / total
+        if not np.isfinite(frac) or frac <= 0:
+            raise ValueError("원소별 원자 수는 양수여야 합니다")
+        parts.append((element.symbol, round(frac, 9)))
+    return tuple(sorted(parts))
+
+
+@st.cache_data(show_spinner=False)
+def research_literature_index() -> dict:
+    """OBELiX *학습* CSV만으로 양의 수치형 측정값의 원본 출처 색인을 만듭니다."""
+    original = load_database()
+    index = {}
+    for _, item in original.iterrows():
+        value = pd.to_numeric(item.get(TARGET_COL), errors="coerce")
+        if not np.isfinite(value) or value <= 0:
+            continue
+        try:
+            key = research_composition_key(str(item[FORMULA_COL]))
+        except (ValueError, TypeError, KeyError, OverflowError):
+            continue
+        doi = str(item.get("DOI", "") or "").strip()
+        rec = {
+            "화학식": str(item[FORMULA_COL]),
+            "측정값 (S/cm)": float(value),
+            "log10(S/cm)": float(np.log10(value)),
+            "문헌 DOI": doi,
+            "원문 링크": f"https://doi.org/{doi}" if doi.startswith("10.") else "",
+            "원본 ID": str(item.get("ID", "") or "").strip(),
+            "소재 계열": str(item.get("Family", "") or "").strip(),
+        }
+        index.setdefault(key, []).append(rec)
+    return index
+
+
+def research_candidate_report(data: pd.DataFrame, literature_index: dict) -> pd.DataFrame:
+    """비교 후보별로 예측값과 문헌의 로그 중앙값·범위·DOI를 연결합니다.
+
+    동일 화학식 문헌값은 모델 학습에 사용됐을 수 있어 독립 검증으로 취급하지 않습니다.
+    """
+    rows = []
+    for item in data.itertuples(index=False):
+        formula = str(item.formula)
+        observed = literature_index.get(research_composition_key(formula), [])
+        numbers = np.array([r["측정값 (S/cm)"] for r in observed], dtype=float)
+        median = float(10 ** np.median(np.log10(numbers))) if len(numbers) else np.nan
+        dois = list(dict.fromkeys(r["문헌 DOI"] for r in observed if r["문헌 DOI"]))
+        rows.append({
+            "화학식": formula,
+            "AI v1 예측값 (S/cm)": float(item.conductivity_S_per_cm),
+            "AI v1 예측 log10(S/cm)": float(item.log10_conductivity),
+            "문헌 측정 기록 수": int(len(observed)),
+            "문헌 최솟값 (S/cm)": float(numbers.min()) if len(numbers) else np.nan,
+            "문헌 최댓값 (S/cm)": float(numbers.max()) if len(numbers) else np.nan,
+            "문헌 로그중앙값 역변환 (S/cm)": median,
+            "문헌 측정값 목록 (S/cm)": "; ".join(f"{v:.6e}" for v in numbers),
+            "원본 DOI 목록": "; ".join(dois),
+            "원본 ID 목록": "; ".join(str(r["원본 ID"]) for r in observed),
+            "모델 파일": MODEL_PATH.name,
+            "모델 특징 수": int(len(feature_columns)),
+            "모델 버전": "Extra Trees v1 (기존 저장 모델)",
+            "문헌 데이터": "OBELiX_train.csv (학습용 자료)",
+            "집계 방식": "양의 수치형 기록·로그중앙값, 원본 측정값은 유지",
+            "검증 유의사항": "학습용 문헌 참고 비교; 독립적인 예측 정확도 검증 아님",
+        })
+    return pd.DataFrame(rows)
+
+
+def research_comparison_chart(report: pd.DataFrame, literature_index: dict):
+    """논문 실험점, 그 로그중앙값, AI 예측을 구별해 한 그림에 표시합니다."""
+    fig = go.Figure()
+    y_order = report["화학식"].tolist()
+    measured_x, measured_y, measured_hover = [], [], []
+    median_x, median_y, median_hover = [], [], []
+    for _, entry in report.iterrows():
+        formula = entry["화학식"]
+        observed = literature_index.get(research_composition_key(formula), [])
+        for rec in observed:
+            measured_x.append(rec["log10(S/cm)"])
+            measured_y.append(formula)
+            measured_hover.append(
+                f"문헌 측정: {rec['측정값 (S/cm)']:.4e} S/cm"
+                f"<br>DOI: {rec['문헌 DOI'] or '기재 없음'}"
+                f"<br>원본 ID: {rec['원본 ID'] or '기재 없음'}"
+            )
+        middle = entry["문헌 로그중앙값 역변환 (S/cm)"]
+        if pd.notna(middle):
+            median_x.append(float(np.log10(middle)))
+            median_y.append(formula)
+            median_hover.append(f"문헌 로그중앙값 역변환: {middle:.4e} S/cm")
+
+    if measured_x:
+        fig.add_trace(go.Scatter(
+            x=measured_x, y=measured_y, mode="markers",
+            name="문헌 실험 측정값", marker={"size": 10, "color": "#12b8a6", "opacity": 0.7},
+            text=measured_hover,
+            hovertemplate="%{y}<br>%{text}<extra></extra>",
+        ))
+        fig.add_trace(go.Scatter(
+            x=median_x, y=median_y, mode="markers",
+            name="문헌 로그중앙값", marker={"size": 13, "symbol": "diamond", "color": "#e6ab47"},
+            text=median_hover,
+            hovertemplate="%{y}<br>%{text}<extra></extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        x=report["AI v1 예측 log10(S/cm)"], y=report["화학식"],
+        mode="markers", name="AI v1 예측값",
+        marker={"size": 14, "symbol": "circle", "color": "#629bfb", "line": {"color": "#d7e5fc", "width": 1}},
+        text=[f"AI v1 예측: {v:.4e} S/cm" for v in report["AI v1 예측값 (S/cm)"]],
+        hovertemplate="%{y}<br>%{text}<extra></extra>",
+    ))
+    all_x = [float(v) for v in measured_x] + [float(v) for v in report["AI v1 예측 log10(S/cm)"]]
+    low, high = min(all_x), max(all_x)
+    ticks = list(range(int(np.floor(low)), int(np.ceil(high)) + 1))
+    if len(ticks) <= 18:
+        fig.update_xaxes(tickmode="array", tickvals=ticks,
+                         ticktext=[f"10<sup>{n}</sup>" for n in ticks])
+    fig.update_xaxes(title="이온전도도 (S/cm, 로그 눈금)", range=[low - 0.5, high + 0.5])
+    fig.update_yaxes(title="화학식", categoryorder="array", categoryarray=list(reversed(y_order)))
+    fig.update_layout(
+        height=max(355, 60 * len(y_order) + 180),
+        legend={"orientation": "h", "y": 1.14, "x": 0},
+        margin={"l": 15, "r": 15, "t": 80, "b": 25},
+    )
+    return fig
+
 if "results" not in st.session_state:
     st.session_state.results = []
 if "db_opened" not in st.session_state:
@@ -511,8 +659,17 @@ if selected_page == "predict":
             display_sort = st.selectbox("정렬 기준", ["예측 전도도 높은 순", "낮은 순"], key="workspace_sort")
         if q.strip():
             data = data[data["formula"].str.contains(re.escape(q.strip()), case=False, regex=True)]
-        symbols = [s.strip() for s in required_symbols.replace("，", ",").split(",") if s.strip()]
-        invalid_symbols = [s for s in symbols if s not in _PERIODIC_SYMBOLS]
+        # 원소 필터는 대소문자와 구분 기호(쉼표·공백·세미콜론)에 관계없이 처리합니다.
+        # 예: cl / CL / cL → Cl, li,cl → Li, Cl
+        raw_symbols = [s for s in re.split(r"[,，;；\s]+", required_symbols.strip()) if s]
+        symbols = []
+        invalid_symbols = []
+        for raw_symbol in raw_symbols:
+            standard_symbol = _ELEMENT_SYMBOL_BY_CASEFOLD.get(raw_symbol.casefold())
+            if standard_symbol is None:
+                invalid_symbols.append(raw_symbol)
+            else:
+                symbols.append(standard_symbol)
         if invalid_symbols:
             st.warning("원소 기호를 확인해주세요: " + ", ".join(invalid_symbols))
             data = data.iloc[0:0]
@@ -526,40 +683,35 @@ if selected_page == "predict":
         if data.empty:
             st.info("현재 필터 조건에 맞는 소재가 없습니다. 필터를 지우면 기존 비교 목록이 다시 나타납니다.")
         else:
-            pretty = pd.DataFrame({
-                "화학식": data["formula"].to_list(),
-                "예측 이온전도도 (S/cm)": data["conductivity_S_per_cm"].map(lambda v: f"{v:.4e}").to_list(),
-                "log₁₀(S/cm)": data["log10_conductivity"].map(lambda v: f"{v:.4f}").to_list(),
-            })
-            st.dataframe(pretty, use_container_width=True, hide_index=True)
-            st.caption("수치가 작은 소재도 정확히 구분할 수 있도록 이온전도도를 지수 형태로 표시했습니다.")
+            st.markdown("#### AI 예측값 · 실제 문헌 측정값 통합 비교")
+            try:
+                with st.spinner("OBELiX 학습 문헌값과 출처를 연결하는 중..."):
+                    literature_index = research_literature_index()
+            except Exception as exc:
+                # 오프라인 등으로 문헌 자료를 읽지 못하더라도 기본 예측은 계속 동작합니다.
+                literature_index = {}
+                st.warning("문헌 자료를 읽을 수 없어 AI 예측값만 보여줍니다. 학습 CSV 파일을 확인하세요.")
 
-            fig = px.scatter(
-                data, x="log10_conductivity", y="formula",
-                text=data["conductivity_S_per_cm"].map(lambda v: f"{v:.2e}"),
-                labels={"formula": "전해질", "log10_conductivity": "이온전도도 (S/cm, 로그 눈금)"},
-                title="소재별 AI 예측 이온전도도",
-                custom_data=["conductivity_S_per_cm"],
-            )
-            fig.update_traces(
-                mode="markers+text", textposition="middle right",
-                marker={"size": 14, "color": "#4c9bef"},
-                hovertemplate="%{y}<br>AI 예측값: %{customdata[0]:.4e} S/cm<extra></extra>",
-            )
-            min_log = float(data["log10_conductivity"].min())
-            max_log = float(data["log10_conductivity"].max())
-            low, high = int(np.floor(min_log)), int(np.ceil(max_log))
-            ticks = list(range(low, high + 1))
-            if len(ticks) <= 18:
-                fig.update_xaxes(
-                    tickmode="array", tickvals=ticks,
-                    ticktext=[f"10<sup>{v}</sup>" for v in ticks],
-                )
-            fig.update_xaxes(range=[min_log - 0.6, max_log + 1.7], showgrid=True)
-            fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(data["formula"].tolist())))
-            fig.update_layout(height=max(310, 65 * len(data) + 140), margin=dict(l=10, r=35, t=55, b=20))
-            st.plotly_chart(fig, use_container_width=True)
-            st.caption("오른쪽에 있는 점일수록 AI **예측** 이온전도도가 높습니다. 점 옆의 값은 실험값이 아닙니다.")
+            integrated = research_candidate_report(data, literature_index)
+            shown = pd.DataFrame({
+                "화학식": integrated["화학식"],
+                "AI v1 예측 (S/cm)": integrated["AI v1 예측값 (S/cm)"].map(lambda v: f"{v:.4e}"),
+                "문헌 기록": integrated["문헌 측정 기록 수"].map(lambda v: f"{v}건"),
+                "문헌 로그중앙값 (S/cm)": integrated["문헌 로그중앙값 역변환 (S/cm)"].map(
+                    lambda v: f"{v:.4e}" if pd.notna(v) else "자료 없음"
+                ),
+                "문헌 측정 범위 (S/cm)": integrated.apply(
+                    lambda r: (f"{r['문헌 최솟값 (S/cm)']:.2e} ~ {r['문헌 최댓값 (S/cm)']:.2e}"
+                               if r["문헌 측정 기록 수"] else "자료 없음"), axis=1
+                ),
+            })
+            st.dataframe(shown, use_container_width=True, hide_index=True)
+            st.plotly_chart(research_comparison_chart(integrated, literature_index), use_container_width=True)
+            st.caption("파란 점: AI v1 예측 · 청록 점: 문헌별 실험값 · 노란 마름모: 문헌 로그중앙값(분석용). "
+                       "원소 조성이 같아도 합성·결정상·온도 등 측정 조건이 다를 수 있습니다.")
+            st.info("**해석 시 주의:** 위 문헌 기록은 OBELiX **학습용 데이터**입니다. "
+                    "같은 조성의 예측값과 실험값을 나란히 보여주는 것은 후보 검토를 돕기 위한 것이며, "
+                    "독립 테스트나 정확도 입증 결과가 아닙니다. 문헌이 없다고 신소재임을 뜻하지도 않습니다.")
             if len(data) >= 2:
                 best = data.loc[data["conductivity_S_per_cm"].idxmax()]
                 worst = data.loc[data["conductivity_S_per_cm"].idxmin()]
@@ -572,26 +724,44 @@ if selected_page == "predict":
                 st.info("**결과 해석:** 위 수치는 52개 원소 조성비를 이용한 v1 모델의 추정치입니다. "
                         "실제 결정상·측정 조건·전하 균형은 포함하지 않습니다. 다른 소재를 입력하면 비교할 수 있습니다.")
 
-            with st.expander("결과 저장·비교 목록 관리", expanded=False):
-                exported = data.copy()
-                exported["prediction_model"] = "Extra Trees v1"
-                exported["feature_count"] = len(feature_columns)
-                exported["result_type"] = "AI prediction, not measurement"
-                st.download_button(
-                    "현재 표시 결과 CSV 저장",
-                    data=exported.to_csv(index=False).encode("utf-8-sig"),
-                    file_name="SSE_AI_predictions_v1.csv", mime="text/csv",
-                )
-                if st.button("🗑️ 비교 목록 지우기"):
+            st.markdown("#### 통합 연구 결과 저장")
+            st.caption("현재 필터·정렬 결과에 대해 한 소재당 한 행으로 AI 예측, 문헌 측정 분포, DOI 목록과 "
+                       "분석 조건을 CSV로 저장합니다. 원본 실험값과 AI 추정치는 서로 다른 열에 기록됩니다.")
+            exported = integrated.copy()
+            exported["내보낸 시각(UTC)"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            exported["웹앱 버전"] = APP_VERSION
+            st.download_button(
+                "📥 AI 예측·문헌 근거 통합 CSV 다운로드",
+                data=exported.to_csv(index=False).encode("utf-8-sig"),
+                file_name="SSE_AI_Lab_integrated_research_v30_2.csv", mime="text/csv",
+                use_container_width=True,
+                key="research_integrated_export",
+            )
+            with st.expander("비교 목록 관리", expanded=False):
+                if st.button("🗑️ 비교 목록 지우기", key="clear_research_comparison"):
                     st.session_state.results = []
                     st.rerun()
 
-            st.markdown("#### 관심 소재 원본 자료 확인")
-            st.caption("비교 후보 중 한 소재를 선택하면 문헌 측정값 조회 화면으로 이동합니다. 문헌에 없는 조성은 결과가 없을 수 있습니다.")
+            st.markdown("#### 선택 소재의 문헌 원본 확인")
+            # 검색·원소 필터로 목록이 바뀌었을 때 기존 선택을 안전하게 초기화합니다.
+            candidate_options = data["formula"].tolist()
+            if st.session_state.get("research_selected_material") not in candidate_options:
+                st.session_state.pop("research_selected_material", None)
             selected_formula = st.selectbox(
-                "문헌에서 확인할 소재", data["formula"].tolist(), key="research_selected_material",
+                "상세 확인할 소재", candidate_options, key="research_selected_material",
             )
-            st.button("선택 소재의 문헌 기록 보기", key="research_open_literature",
+            selected_records = literature_index.get(research_composition_key(selected_formula), [])
+            if selected_records:
+                paper_df = pd.DataFrame(selected_records)
+                st.dataframe(paper_df, hide_index=True, use_container_width=True,
+                             column_config={
+                                 "원문 링크": st.column_config.LinkColumn("DOI 원문 링크", display_text="원문 열기"),
+                                 "측정값 (S/cm)": st.column_config.NumberColumn("문헌 측정값 (S/cm)", format="%.4e"),
+                             })
+                st.caption(f"실제 원본 실험 측정 기록 {len(paper_df)}건. 논문 DOI를 눌러 측정 조건을 추가 검토하세요.")
+            else:
+                st.caption("이 소재와 동일한 원소 조성의 양의 수치형 문헌 측정 기록이 학습 CSV에서 확인되지 않았습니다.")
+            st.button("해당 소재의 문헌 분석 메뉴 열기", key="research_open_literature",
                       on_click=open_material_literature, args=(selected_formula,))
 
     else:
@@ -3422,4 +3592,4 @@ if selected_page == "readiness":
 
 
 st.divider()
-st.caption("SSE-AI Lab v29.4 · 연구용 참고 도구 | 예측값은 실험값이 아니며 예측 정확도가 보장되지 않습니다.")
+st.caption(f"SSE-AI Lab {APP_VERSION} · 연구용 참고 도구 | AI 예측값과 문헌 측정값은 구분되며 예측 정확도가 보장되지 않습니다.")
