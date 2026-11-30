@@ -24,7 +24,7 @@ import streamlit as st
 from pymatgen.core import Composition
 from sklearn.metrics import mean_absolute_error, r2_score
 
-APP_VERSION = "v30.2-research"
+APP_VERSION = "v30.3-research"
 APP_FILE_TAG = APP_VERSION.replace(".", "_")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -427,8 +427,23 @@ def research_candidate_report(data: pd.DataFrame, literature_index: dict) -> pd.
         numbers = np.array([r["측정값 (S/cm)"] for r in observed], dtype=float)
         median = float(10 ** np.median(np.log10(numbers))) if len(numbers) else np.nan
         dois = list(dict.fromkeys(r["문헌 DOI"] for r in observed if r["문헌 DOI"]))
+        pred_value = float(item.conductivity_S_per_cm)
+        if len(numbers):
+            # 배율은 비교 편의를 위한 값일 뿐, 모델의 독립 평가 오차가 아닙니다.
+            ratio_to_median = pred_value / median
+            if pred_value < float(numbers.min()):
+                range_position = "문헌 범위보다 낮음"
+            elif pred_value > float(numbers.max()):
+                range_position = "문헌 범위보다 높음"
+            else:
+                range_position = "문헌 범위 내"
+        else:
+            ratio_to_median = np.nan
+            range_position = "문헌 자료 없음"
         rows.append({
             "화학식": formula,
+            "AI / 문헌 대표값 배율": ratio_to_median,
+            "AI 예측값의 문헌 범위 위치": range_position,
             "AI v1 예측값 (S/cm)": float(item.conductivity_S_per_cm),
             "AI v1 예측 log10(S/cm)": float(item.log10_conductivity),
             "문헌 측정 기록 수": int(len(observed)),
@@ -448,61 +463,108 @@ def research_candidate_report(data: pd.DataFrame, literature_index: dict) -> pd.
     return pd.DataFrame(rows)
 
 
-def research_comparison_chart(report: pd.DataFrame, literature_index: dict):
-    """논문 실험점, 그 로그중앙값, AI 예측을 구별해 한 그림에 표시합니다."""
-    fig = go.Figure()
-    y_order = report["화학식"].tolist()
-    measured_x, measured_y, measured_hover = [], [], []
-    median_x, median_y, median_hover = [], [], []
-    for _, entry in report.iterrows():
-        formula = entry["화학식"]
-        observed = literature_index.get(research_composition_key(formula), [])
-        for rec in observed:
-            measured_x.append(rec["log10(S/cm)"])
-            measured_y.append(formula)
-            measured_hover.append(
-                f"문헌 측정: {rec['측정값 (S/cm)']:.4e} S/cm"
-                f"<br>DOI: {rec['문헌 DOI'] or '기재 없음'}"
-                f"<br>원본 ID: {rec['원본 ID'] or '기재 없음'}"
-            )
-        middle = entry["문헌 로그중앙값 역변환 (S/cm)"]
-        if pd.notna(middle):
-            median_x.append(float(np.log10(middle)))
-            median_y.append(formula)
-            median_hover.append(f"문헌 로그중앙값 역변환: {middle:.4e} S/cm")
+def research_comparison_chart(
+    report: pd.DataFrame, literature_index: dict, show_individual: bool = False
+):
+    """범위선(문헌 최소~최대)·로그중앙값·AI 예측값 비교 그래프.
 
-    if measured_x:
+    범위선과 개별 점은 OBELiX 학습용 문헌 측정값으로, 독립적인 정확도
+    검증 자료가 아닙니다. show_individual=True일 때 원본 측정점을 추가합니다.
+    """
+    fig = go.Figure()
+    if report.empty:
+        return fig
+
+    y_order = report["화학식"].astype(str).tolist()
+    range_x, range_y, range_hover = [], [], []
+    median_x, median_y, median_hover = [], [], []
+    measured_x, measured_y, measured_hover = [], [], []
+
+    for _, entry in report.iterrows():
+        formula = str(entry["화학식"])
+        observed = literature_index.get(research_composition_key(formula), [])
+        if not observed:
+            continue
+        vals = np.asarray([rec["측정값 (S/cm)"] for rec in observed], dtype=float)
+        vmin, vmax = float(vals.min()), float(vals.max())
+        # Plotly는 각 구간 끝에 None을 넣으면 소재별 가로 범위선이 연결되지 않습니다.
+        range_x.extend([np.log10(vmin), np.log10(vmax), None])
+        range_y.extend([formula, formula, None])
+        range_label = (
+            f"문헌 측정 범위: {vmin:.4e} ~ {vmax:.4e} S/cm"
+            f"<br>문헌 측정 기록: {len(observed)}건"
+        )
+        range_hover.extend([range_label, range_label, None])
+
+        median = float(entry["문헌 로그중앙값 역변환 (S/cm)"])
+        if np.isfinite(median) and median > 0:
+            median_x.append(float(np.log10(median)))
+            median_y.append(formula)
+            median_hover.append(f"문헌 로그중앙값: {median:.4e} S/cm")
+
+        if show_individual:
+            for rec in observed:
+                measured_x.append(float(rec["log10(S/cm)"]))
+                measured_y.append(formula)
+                measured_hover.append(
+                    f"실험 측정값: {rec['측정값 (S/cm)']:.4e} S/cm"
+                    f"<br>DOI: {rec['문헌 DOI'] or '기재 없음'}"
+                    f"<br>원본 ID: {rec['원본 ID'] or '기재 없음'}"
+                )
+
+    if range_x:
         fig.add_trace(go.Scatter(
-            x=measured_x, y=measured_y, mode="markers",
-            name="문헌 실험 측정값", marker={"size": 10, "color": "#12b8a6", "opacity": 0.7},
-            text=measured_hover,
+            x=range_x, y=range_y, mode="lines+markers", name="문헌 측정 범위",
+            line={"color": "#0f9c90", "width": 7},
+            marker={"size": 8, "symbol": "square", "color": "#0f9c90"},
+            opacity=0.72, text=range_hover,
             hovertemplate="%{y}<br>%{text}<extra></extra>",
+            connectgaps=False,
         ))
         fig.add_trace(go.Scatter(
-            x=median_x, y=median_y, mode="markers",
-            name="문헌 로그중앙값", marker={"size": 13, "symbol": "diamond", "color": "#e6ab47"},
+            x=median_x, y=median_y, mode="markers", name="문헌 대표값",
+            marker={"size": 15, "symbol": "diamond", "color": "#f2bd55",
+                    "line": {"color": "#fff0c2", "width": 1}},
             text=median_hover,
             hovertemplate="%{y}<br>%{text}<extra></extra>",
         ))
+    if show_individual and measured_x:
+        fig.add_trace(go.Scatter(
+            x=measured_x, y=measured_y, mode="markers", name="개별 문헌 측정값",
+            marker={"size": 10, "symbol": "circle-open", "color": "#78d5cc",
+                    "line": {"width": 2}},
+            text=measured_hover,
+            hovertemplate="%{y}<br>%{text}<extra></extra>",
+        ))
+
+    # 예측점은 문헌 데이터 유무와 관계없이 표시합니다.
+    pred_x = report["AI v1 예측 log10(S/cm)"].astype(float).tolist()
     fig.add_trace(go.Scatter(
-        x=report["AI v1 예측 log10(S/cm)"], y=report["화학식"],
-        mode="markers", name="AI v1 예측값",
-        marker={"size": 14, "symbol": "circle", "color": "#629bfb", "line": {"color": "#d7e5fc", "width": 1}},
+        x=pred_x, y=y_order, mode="markers", name="AI v1 예측값",
+        marker={"size": 16, "symbol": "circle", "color": "#699cfa",
+                "line": {"color": "#e8efff", "width": 2}},
         text=[f"AI v1 예측: {v:.4e} S/cm" for v in report["AI v1 예측값 (S/cm)"]],
         hovertemplate="%{y}<br>%{text}<extra></extra>",
     ))
-    all_x = [float(v) for v in measured_x] + [float(v) for v in report["AI v1 예측 log10(S/cm)"]]
-    low, high = min(all_x), max(all_x)
-    ticks = list(range(int(np.floor(low)), int(np.ceil(high)) + 1))
-    if len(ticks) <= 18:
-        fig.update_xaxes(tickmode="array", tickvals=ticks,
-                         ticktext=[f"10<sup>{n}</sup>" for n in ticks])
-    fig.update_xaxes(title="이온전도도 (S/cm, 로그 눈금)", range=[low - 0.5, high + 0.5])
-    fig.update_yaxes(title="화학식", categoryorder="array", categoryarray=list(reversed(y_order)))
+
+    all_x = [float(v) for v in range_x if v is not None] + pred_x
+    if all_x:
+        low, high = min(all_x), max(all_x)
+        min_exp, max_exp = int(np.floor(low)), int(np.ceil(high))
+        if max_exp - min_exp <= 18:
+            ticks = list(range(min_exp, max_exp + 1))
+            fig.update_xaxes(tickmode="array", tickvals=ticks,
+                             ticktext=[f"10<sup>{n}</sup>" for n in ticks])
+        padding = max(0.28, (high - low) * 0.04)
+        fig.update_xaxes(range=[low - padding, high + padding])
+    fig.update_xaxes(title="이온전도도 (S/cm · 로그 눈금, 한 칸 = 10배)",
+                     showgrid=True, gridcolor="rgba(128,140,153,.2)", zeroline=False)
+    fig.update_yaxes(title="", categoryorder="array", categoryarray=list(reversed(y_order)))
     fig.update_layout(
-        height=max(355, 60 * len(y_order) + 180),
-        legend={"orientation": "h", "y": 1.14, "x": 0},
-        margin={"l": 15, "r": 15, "t": 80, "b": 25},
+        height=max(315, 76 * len(y_order) + 140),
+        legend={"orientation": "h", "y": 1.15, "x": 0},
+        margin={"l": 24, "r": 22, "t": 76, "b": 32},
+        hovermode="closest",
     )
     return fig
 
@@ -704,11 +766,25 @@ if selected_page == "predict":
                     lambda r: (f"{r['문헌 최솟값 (S/cm)']:.2e} ~ {r['문헌 최댓값 (S/cm)']:.2e}"
                                if r["문헌 측정 기록 수"] else "자료 없음"), axis=1
                 ),
+                "AI / 문헌 대표값": integrated["AI / 문헌 대표값 배율"].map(
+                    lambda v: f"{v:.2f}배" if pd.notna(v) else "비교 불가"
+                ),
+                "문헌 범위와 비교": integrated["AI 예측값의 문헌 범위 위치"],
             })
             st.dataframe(shown, use_container_width=True, hide_index=True)
-            st.plotly_chart(research_comparison_chart(integrated, literature_index), use_container_width=True)
-            st.caption("파란 점: AI v1 예측 · 청록 점: 문헌별 실험값 · 노란 마름모: 문헌 로그중앙값(분석용). "
-                       "원소 조성이 같아도 합성·결정상·온도 등 측정 조건이 다를 수 있습니다.")
+            st.markdown("##### AI 예측값과 문헌 분포 비교")
+            st.plotly_chart(research_comparison_chart(integrated, literature_index),
+                            use_container_width=True, key="research_range_summary_chart")
+            st.caption("**청록 가로선**: 문헌 최솟값~최댓값 · **노란 마름모**: 문헌 대표값(로그중앙값) "
+                       "· **파란 점**: AI v1 예측값. 가로축은 로그 눈금이며 한 칸은 전도도 10배 차이입니다.")
+            with st.expander("🔎 개별 문헌 측정값 자세히 보기", expanded=False):
+                st.caption("원본 측정값을 작은 빈 원으로 추가 표시합니다. 원에 마우스를 올리면 DOI와 원본 ID가 나타납니다.")
+                st.plotly_chart(
+                    research_comparison_chart(integrated, literature_index, show_individual=True),
+                    use_container_width=True, key="research_range_detail_chart",
+                )
+                st.caption("같은 원소 조성에도 합성·결정상·측정 온도 등이 다를 수 있으므로, "
+                           "문헌 범위 안에 든다는 사실만으로 예측 정확도가 입증되지는 않습니다.")
             st.info("**해석 시 주의:** 위 문헌 기록은 OBELiX **학습용 데이터**입니다. "
                     "같은 조성의 예측값과 실험값을 나란히 보여주는 것은 후보 검토를 돕기 위한 것이며, "
                     "독립 테스트나 정확도 입증 결과가 아닙니다. 문헌이 없다고 신소재임을 뜻하지도 않습니다.")
@@ -733,7 +809,7 @@ if selected_page == "predict":
             st.download_button(
                 "📥 AI 예측·문헌 근거 통합 CSV 다운로드",
                 data=exported.to_csv(index=False).encode("utf-8-sig"),
-                file_name="SSE_AI_Lab_integrated_research_v30_2.csv", mime="text/csv",
+                file_name="SSE_AI_Lab_integrated_research_v30_3.csv", mime="text/csv",
                 use_container_width=True,
                 key="research_integrated_export",
             )
