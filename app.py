@@ -1,4 +1,4 @@
-"""SSE-AI Lab — 최종발표 연구 워크플로 시안 (저장 모델은 변경하지 않음).
+"""SSE-AI Lab — 고체전해질 소재 탐색·연구 분석 플랫폼 (저장 모델은 변경하지 않음).
 
 기존 Colab에서 직접 저장한 SSE_AI_Model_v1.joblib이 이 파일과 같은 폴더에 필요합니다.
 OBELiX 학습 데이터는 '소재 데이터베이스 불러오기'를 눌렀을 때 공식 저장소에서
@@ -22,7 +22,7 @@ import streamlit as st
 from pymatgen.core import Composition
 from sklearn.metrics import mean_absolute_error, r2_score
 
-APP_VERSION = "v30.0-rc1"
+APP_VERSION = "v30.1-research"
 APP_FILE_TAG = APP_VERSION.replace(".", "_")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -36,10 +36,30 @@ DATASET_PAGE = "https://github.com/NRC-Mila/OBELiX"
 TARGET_COL = "Ionic conductivity (S cm-1)"
 FORMULA_COL = "Reduced Composition"
 
-st.set_page_config(page_title="SSE-AI Lab | 고체전해질 연구 지원", page_icon="🔋", layout="wide", initial_sidebar_state="expanded")
-st.title("🔋 SSE-AI Lab")
-st.caption("고체전해질 이온전도도 예측 · 조성 탐색 · 문헌 분석 · 모델 검증")
-st.caption("연구용 참고 도구입니다. AI 예측값은 실험 측정값이 아니며 정확도가 보장되지 않습니다.")
+st.set_page_config(page_title="SSE-AI Lab | 고체전해질 소재 연구", page_icon="🔋", layout="wide", initial_sidebar_state="expanded")
+# Materials Project·NOMAD와 같은 연구 데이터 도구의 정보 밀도와 흐름을 참고한 UI.
+# 아래 스타일은 Streamlit의 입력·차트 계산에 영향을 주지 않습니다.
+st.markdown("""
+<style>
+.block-container {max-width: 1320px; padding-top: 1.35rem; padding-bottom: 2rem;}
+[data-testid="stSidebar"] {border-right: 1px solid rgba(128, 140, 153, 0.15);}
+[data-testid="stSidebar"] .stRadio > label {font-size: .84rem;}
+h1, h2, h3 {letter-spacing: -0.02em;}
+h2 {margin-top: .65rem;}
+.stButton button {border-radius: 8px;}
+[data-testid="stDataFrame"] {border: 1px solid rgba(128, 140, 153, .20); border-radius: 8px;}
+.sse-brand {display:flex; align-items:center; gap:.7rem; padding:.08rem 0 .9rem 0; border-bottom:1px solid rgba(128,140,153,.18); margin-bottom:1.05rem;}
+.sse-brand-icon {font-size: 1.45rem; line-height:1;}
+.sse-brand-name {font-size:1.25rem; font-weight:750; letter-spacing:-.03em;}
+.sse-brand-sub {color: #8594a4; font-size:.83rem; margin-left: auto;}
+.sse-notice {color: #84909c; font-size:.83rem; margin: .2rem 0 1.15rem 0;}
+</style>
+<div class="sse-brand">
+ <span class="sse-brand-icon">🔋</span>
+ <span class="sse-brand-name">SSE-AI Lab</span>
+ <span class="sse-brand-sub">Solid-State Electrolyte Research Workspace</span>
+</div>
+""", unsafe_allow_html=True)
 
 
 
@@ -343,31 +363,26 @@ if "results" not in st.session_state:
 if "db_opened" not in st.session_state:
     st.session_state.db_opened = False
 
-# v12: 기존 9개 기능의 본문은 유지하고 메뉴 선택 방식만 사이드바로 변경한다.
-# 탭은 가로 폭을 넘기 쉽고 비활성 탭 코드도 매번 실행하므로, 현재 메뉴만 렌더링한다.
-# 이번 발표에서 직접 설명하는 기능 + 질문에 대비한 문헌 검색/소재 추천만 노출합니다.
-# 실험용 구조 예측/최종 배포 점검/보고서 메뉴는 기존 코드에 보존하되 발표 화면에서는 숨깁니다.
-MIDTERM_MENU = {
-    "home": "🏠 연구 목적 안내",
-    "predict": "🔮 AI 이온전도도 예측",
-    "simulation": "🧪 조성 변경 시뮬레이션",
-    "data_quality": "🧾 문헌 측정값 분석",
-    "validation": "📈 AI 모델 성능 검증",
-    "structure": "🧬 결정구조 분석",
+# 연구자가 바로 분석을 시작하도록 네 개의 작업 영역으로 메뉴를 구성합니다.
+# 과거의 보조·실험 메뉴 로직은 보존하되 사용자의 기본 네비게이션에서는 숨깁니다.
+RESEARCH_MENU = {
+    "predict": "🔎 소재 탐색·비교",
+    "simulation": "🧪 조성 설계",
+    "research_data": "📚 문헌·결정구조",
+    "validation": "📈 모델 검증",
 }
-V12_MENU = MIDTERM_MENU
-
-if "midterm_nav" not in st.session_state or st.session_state["midterm_nav"] not in MIDTERM_MENU:
-    st.session_state["midterm_nav"] = "home"
+if st.session_state.get("workspace_nav") not in RESEARCH_MENU:
+    st.session_state["workspace_nav"] = "predict"
 
 
 def reset_user_inputs():
-    """입력칸·화면 캐시만 초기화하고 저장 모델과 원본 CSV는 건드리지 않는다."""
+    """표시 중인 화학식과 비교 결과만 지웁니다. 모델/원본 CSV는 변경하지 않습니다."""
     input_keys = [
         "final_predict_formula", "final_batch_formulas", "v292_base_formula",
         "v292_source_element", "v292_target_element", "v292_selected_pct",
         "v12_formula_search", "v27_structure_formula", "v28_formula_ref",
         "v28_formula_manual", "v9_inspect_formula", "v9_query",
+        "workspace_element_filter", "workspace_search_filter", "research_selected_material",
     ]
     for key in input_keys:
         st.session_state.pop(key, None)
@@ -375,104 +390,71 @@ def reset_user_inputs():
         st.session_state.pop(key, None)
     st.session_state["results"] = []
     st.session_state["v293_sim_preset"] = "직접 입력"
-    st.session_state["midterm_nav"] = "home"
+    st.session_state["workspace_nav"] = "predict"
+    st.session_state["research_data_tab"] = "문헌 측정값"
+
+
+def open_material_literature(formula: str):
+    """사용자가 비교 목록의 특정 후보를 선택한 후 문헌 데이터 메뉴로 이동."""
+    st.session_state["workspace_nav"] = "research_data"
+    st.session_state["research_data_tab"] = "문헌 측정값"
+    st.session_state["v12_formula_search"] = formula
 
 
 with st.sidebar:
-    st.markdown("## 🔋 SSE-AI Lab")
-    st.caption(f"최종 연구 발표용 · {APP_VERSION}")
-    st.button("↺ 입력값·비교목록 초기화", on_click=reset_user_inputs, use_container_width=True, help="화학식 입력과 현재 결과만 지웁니다. 저장된 모델/데이터 파일은 변경하지 않습니다.")
-    st.divider()
-    selected_page = st.radio(
-        "연구 기능 선택",
-        options=list(MIDTERM_MENU),
-        format_func=lambda page: MIDTERM_MENU[page],
-        key="midterm_nav",
-        label_visibility="collapsed",
+    st.markdown("### SSE-AI Lab")
+    st.caption("고체전해질 소재 연구 워크스페이스")
+    st.caption(f"{APP_VERSION}")
+    selected_nav = st.radio(
+        "작업 영역",
+        options=list(RESEARCH_MENU),
+        format_func=lambda key: RESEARCH_MENU[key],
+        key="workspace_nav",
     )
     st.divider()
-    st.caption("연구 안내 + 핵심 분석 기능 5개")
-    with st.expander("ℹ️ 데이터·모델 상태와 주의사항", expanded=False):
-        st.caption("52개 원소 조성 특징 모델 연결")
-        st.caption("59개 특징 모델 연결" if MODEL_V2_PATH.is_file() else "⚠️ v2 모델 파일 필요")
-        st.caption("원본 측정 CSV 사용 가능" if DATABASE_PATH.is_file() else "원본 CSV는 최초 실행 시 불러옵니다")
-        st.caption("5겹 교차검증 결과 사용 가능" if (BASE_DIR / "SSE_v14_cv_summary.csv").is_file() else "⚠️ 교차검증 CSV 필요")
-        st.write("가상 치환의 최고 예측값은 실제 합성 가능성이나 실험 최적 조성을 의미하지 않습니다.")
-        st.write("학습 조성 유사도 및 모델 간 차이는 예측 정확도 확률이 아닙니다.")
+    st.button("↺ 입력·비교목록 초기화", on_click=reset_user_inputs,
+              use_container_width=True,
+              help="입력 내용과 현재 세션의 후보 목록만 초기화합니다.")
+    with st.expander("데이터·모델 정보", expanded=False):
+        st.caption(f"플랫폼 버전: {APP_VERSION}")
+        st.caption("데이터: OBELiX 학습 자료")
+        st.caption("기본 모델: 원소 조성비 52개 특징")
+        st.caption("보조 모델: 59개 특징" if MODEL_V2_PATH.is_file() else "보조 모델 파일 없음")
+        st.caption("원본 실험 자료와 모델 예측값은 반드시 구분합니다.")
 
-
-def v12_go_to(page_id: str):
-    if page_id in MIDTERM_MENU:
-        st.session_state["midterm_nav"] = page_id
-
-
-if selected_page == "home":
-    st.subheader("🏠 어떤 연구 문제를 해결하고 싶나요?")
-    st.write(
-        "**SSE-AI Lab은 고체전해질 후보 탐색을 돕는 연구용 도구입니다.** "
-        "화학식으로 전도도를 예측한 뒤, 원소 치환·문헌 실험값·모델 검증·결정구조 정보를 "
-        "각각의 근거와 한계까지 확인할 수 있습니다."
+selected_page = selected_nav
+if selected_nav == "research_data":
+    st.markdown("## 문헌·결정구조 데이터")
+    st.caption("OBELiX 학습 데이터와 논문 DOI, 결정구조 기록을 검색합니다. 자료가 실제로 같은 측정 시료를 뜻하는지 따로 확인해야 합니다.")
+    research_data_tab = st.radio(
+        "자료 탐색", options=["소재 DB 검색", "문헌 측정값", "결정구조"],
+        horizontal=True, key="research_data_tab",
     )
-    st.info("사용 순서: **연구 질문 선택 → 화학식 직접 입력 → 계산/자료 확인 → 결과 해석 → 논문·실험으로 검증**")
-    st.markdown("### 연구 상황에 맞는 기능 선택")
-    tasks = [
-        ("predict", "여러 고체전해질 중 어떤 소재를 먼저 검토할까?", "화학식별 AI 예측값을 비교합니다. 문헌·실험 검증 전 후보를 추리는 용도입니다.", "1. 화학식 입력 → 2. 예측 → 3. 결과 비교"),
-        ("simulation", "원소를 치환하면 예상 전도도가 어떻게 변할까?", "5% 간격으로 21개 가상 조성을 생성하고 v1·v2의 경향을 확인합니다.", "1. 화학식 입력 → 2. 치환 원소 설정 → 3. 21개 조성 비교"),
-        ("data_quality", "같은 조성인데 왜 논문마다 실험값이 다를까?", "측정값 차이·논문 출처·반복 측정 순위를 확인해 추가 검토 대상을 찾습니다.", "1. 원본 분석 → 2. 조성 검색 → 3. DOI·통계 확인"),
-        ("validation", "AI 예측값을 얼마나 신뢰할 수 있을까?", "기존 내부 검증·별도 공식 테스트·조성 및 DOI 분리 5겹 교차검증을 구별합니다.", "1. 지표 이해 → 2. 검증 분리 → 3. 오차 분석"),
-        ("structure", "같은 화학식이라도 결정구조가 다를 수 있을까?", "공간군·격자상수·CIF 처리 상태와 구조 특징 실험 결과를 살펴봅니다.", "1. 조성 검색 → 2. 구조 기록 → 3. 모델 실험 확인"),
-    ]
-    for page_id, question, purpose, steps in tasks:
-        with st.container(border=True):
-            col_text, col_button = st.columns([5, 1], gap="medium")
-            with col_text:
-                st.markdown(f"**{question}**")
-                st.caption(purpose)
-                st.caption(f"사용 흐름: {steps}")
-            with col_button:
-                st.button("열기", key=f"final_home_open_{page_id}",
-                          on_click=v12_go_to, args=(page_id,), use_container_width=True)
-    st.markdown("### 연구에 사용한 자료와 검증 원칙")
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("원본 학습 기록", "478건")
-    c2.metric("유효 전도도 기록", "449건")
-    c3.metric("서로 다른 조성", "362종")
-    c4.metric("반복 측정 조성", "55종")
-    st.caption("OBELiX 원본 학습 자료 분석 결과입니다. 449건은 새로 추가한 자료가 아니며 별도 테스트 기록을 합치지 않았습니다.")
-    with st.expander("📄 최종 논문과 발표를 위한 연구 설계 개요", expanded=False):
-        st.markdown("""
-        **연구 질문:** 조성 기반 AI로 후보를 신속하게 탐색할 수 있는가? 그 예측의 한계는 무엇인가?  
-        **데이터:** OBELiX 학습 기록 478건 중 유효한 이온전도도 449건을 분석한 기존 실험 자료  
-        **예측 모델:** 원소 조성비 52개(v1), 물성 특징 추가 59개(v2) 저장 모델  
-        **검증:** 기존 내부 검증 95건, 별도 공식 테스트 기록 109건, 조성·DOI 연결 분리 5겹 교차검증(과거 실험 결과)  
-        **결과 해석:** MAE(log₁₀), R², 조성별 측정값 차이, 원소 치환에 따른 **예측** 경향  
-        **한계:** 측정 온도·제조 조건·실제 결정구조·합성 가능성을 충분히 반영하지 못함
-        """)
-        st.warning("본 앱의 그래프는 실험 검증을 대신하지 않습니다. 서로 다른 검증 방식의 점수를 모델 성능 향상 증거로 직접 비교하지 마세요.")
-    st.link_button("📖 OBELiX 데이터 출처 확인", DATASET_PAGE, use_container_width=False)
+    selected_page = {"소재 DB 검색": "database", "문헌 측정값": "data_quality", "결정구조": "structure"}[research_data_tab]
+    st.divider()
 
 if selected_page == "predict":
-    st.info("**왜 만들었나요?** 실제 합성 전에 여러 고체전해질 후보의 예상 이온전도도를 빠르게 비교하고, 후속 문헌 검토·실험 대상 선정을 돕기 위해 개발했습니다.")
-    st.write("화학식을 직접 입력한 뒤 예측 버튼을 누르세요. 모델이 산출한 값은 실험 측정값이 아닙니다.")
-    left, right = st.columns([2, 1], gap="large")
-    with left:
-        st.subheader("1. 화학식 입력 및 AI 예측")
-        st.caption("일반 숫자·아래첨자·대문자·소문자 모두 입력할 수 있습니다. 예: `Li₆PS₅Cl`, `li6ps5cl`, `LI6PS5CL`.")
-        with st.form("prediction_form"):
+    st.markdown("## 소재 탐색·비교")
+    st.caption("여러 고체전해질의 예상 이온전도도를 비교하고, 관심 소재를 문헌 검토 목록으로 연결합니다.")
+    st.caption("AI 예측값은 실험값이 아니며, 실험 후보 선정 전 문헌·결정구조와 모델의 한계를 반드시 확인하세요.")
+    st.markdown("#### 화학식으로 예측")
+    with st.form("prediction_form"):
+        col_formula, col_submit = st.columns([4, 1], vertical_alignment="bottom")
+        with col_formula:
             formula = st.text_input(
-                "전해질 화학식", value="",
-                placeholder="여기에 직접 입력하세요 (예: Li6PS5Cl)",
-                help="아래첨자·일반 숫자·대소문자 혼용 가능. 예: Li₆PS₅Cl, li6ps5cl, LI6PS5CL",
+                "고체전해질 화학식", value="",
+                placeholder="화학식 직접 입력 (예: Li6PS5Cl)",
+                help="일반 숫자·아래첨자·대소문자 혼용 가능. 예: Li₆PS₅Cl, li6ps5cl",
                 key="final_predict_formula",
             )
-            submitted = st.form_submit_button("🔎 이온전도도 예측", use_container_width=True)
-    with right:
-        st.subheader("모델 정보")
-        st.metric("사용 중인 모델", "Extra Trees")
-        st.metric("입력 특징", f"{len(feature_columns)}개")
-        st.caption("원소 조성비를 사용하는 v1 모델입니다. 실제 실험·측정 조건을 입력받는 모델은 아닙니다.")
+        with col_submit:
+            submitted = st.form_submit_button("이온전도도 예측", use_container_width=True)
+    with st.expander("모델과 계산 범위", expanded=False):
+        st.write(f"**Extra Trees v1 · 원소 조성비 {len(feature_columns)}개 입력 특징**")
+        st.write("모델은 화학식의 구성 원소 비율로 전도도를 추정합니다. 결정상, 실제 합성 조건과 측정 온도를 직접 입력하지 않습니다.")
+        st.caption("조성 설계에서는 v1과 물성 특징을 추가한 v2 모델의 경향을 함께 살펴볼 수 있습니다.")
 
-    with st.expander("여러 화학식을 한꺼번에 비교하기", expanded=False):
+    with st.expander("여러 화학식 일괄 입력 · 최대 12개", expanded=False):
         st.caption("한 줄에 하나씩 입력하세요(최대 12개). 예시 자동 입력은 하지 않습니다.")
         with st.form("final_batch_prediction_form"):
             batch_text = st.text_area("비교할 화학식", value="", height=135,
@@ -513,78 +495,116 @@ if selected_page == "predict":
             st.info(v29_formula_error_hint(formula, exc))
 
     st.divider()
-    st.subheader("2. 소재별 예측 결과 비교")
+    st.subheader("후보 소재 비교 워크스페이스")
     if st.session_state.results:
         data = pd.DataFrame(st.session_state.results)
         data = data.drop_duplicates(subset=["formula"], keep="last")
         data = data.sort_values("conductivity_S_per_cm", ascending=False)
 
-        pretty = pd.DataFrame({
-            "화학식": data["formula"].to_list(),
-            "예측 이온전도도 (S/cm)": data["conductivity_S_per_cm"].map(lambda v: f"{v:.4e}").to_list(),
-            "log₁₀(S/cm)": data["log10_conductivity"].map(lambda v: f"{v:.4f}").to_list(),
-        })
-        st.dataframe(pretty, use_container_width=True, hide_index=True)
-        st.caption("수치가 작은 소재도 정확히 구분할 수 있도록 이온전도도를 지수 형태로 표시했습니다.")
-
-        fig = px.scatter(
-            data, x="log10_conductivity", y="formula",
-            text=data["conductivity_S_per_cm"].map(lambda v: f"{v:.2e}"),
-            labels={"formula": "전해질", "log10_conductivity": "이온전도도 (S/cm, 로그 눈금)"},
-            title="소재별 AI 예측 이온전도도",
-            custom_data=["conductivity_S_per_cm"],
-        )
-        fig.update_traces(
-            mode="markers+text", textposition="middle right",
-            marker={"size": 14, "color": "#4c9bef"},
-            hovertemplate="%{y}<br>AI 예측값: %{customdata[0]:.4e} S/cm<extra></extra>",
-        )
-        min_log = float(data["log10_conductivity"].min())
-        max_log = float(data["log10_conductivity"].max())
-        low, high = int(np.floor(min_log)), int(np.ceil(max_log))
-        ticks = list(range(low, high + 1))
-        if len(ticks) <= 18:
-            fig.update_xaxes(
-                tickmode="array", tickvals=ticks,
-                ticktext=[f"10<sup>{v}</sup>" for v in ticks],
-            )
-        fig.update_xaxes(range=[min_log - 0.6, max_log + 1.7], showgrid=True)
-        fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(data["formula"].tolist())))
-        fig.update_layout(height=max(310, 65 * len(data) + 140), margin=dict(l=10, r=35, t=55, b=20))
-        st.plotly_chart(fig, use_container_width=True)
-        st.caption("오른쪽에 있는 점일수록 AI **예측** 이온전도도가 높습니다. 점 옆의 값은 실험값이 아닙니다.")
-        if len(data) >= 2:
-            best, worst = data.iloc[0], data.iloc[-1]
-            ratio = float(best["conductivity_S_per_cm"] / worst["conductivity_S_per_cm"])
-            st.info(f"**자동 결과 해석:** 입력한 {len(data)}개 소재 중 모델이 가장 높게 예측한 것은 "
-                    f"**{best['formula']}** ({best['conductivity_S_per_cm']:.3e} S/cm)입니다. "
-                    f"가장 낮은 예측값과의 차이는 약 **{ratio:.1f}배**입니다. "
-                    "이는 해당 모델의 후보 순위이며 실제 실험 순위나 합성 가능성을 보증하지 않습니다.")
+        # 비교 결과는 세션에 유지합니다. 화면 필터는 원본 예측 결과를 삭제하지 않습니다.
+        filter_col1, filter_col2, filter_col3 = st.columns([2, 2, 1])
+        with filter_col1:
+            q = st.text_input("화학식 검색", placeholder="결과 목록에서 검색", key="workspace_search_filter")
+        with filter_col2:
+            required_symbols = st.text_input("포함할 원소", placeholder="예: Li, S", key="workspace_element_filter")
+        with filter_col3:
+            display_sort = st.selectbox("정렬 기준", ["예측 전도도 높은 순", "낮은 순"], key="workspace_sort")
+        if q.strip():
+            data = data[data["formula"].str.contains(re.escape(q.strip()), case=False, regex=True)]
+        symbols = [s.strip() for s in required_symbols.replace("，", ",").split(",") if s.strip()]
+        invalid_symbols = [s for s in symbols if s not in _PERIODIC_SYMBOLS]
+        if invalid_symbols:
+            st.warning("원소 기호를 확인해주세요: " + ", ".join(invalid_symbols))
+            data = data.iloc[0:0]
+        elif symbols:
+            desired = set(symbols)
+            data = data[data["formula"].map(
+                lambda f: desired.issubset(set(Composition(f).get_el_amt_dict()))
+            )]
+        data = data.sort_values("conductivity_S_per_cm", ascending=(display_sort == "낮은 순"))
+        st.caption(f"현재 표시: {len(data)}종 · 검색/원소 필터는 저장된 예측 목록을 삭제하지 않습니다.")
+        if data.empty:
+            st.info("현재 필터 조건에 맞는 소재가 없습니다. 필터를 지우면 기존 비교 목록이 다시 나타납니다.")
         else:
-            st.info("**결과 해석:** 위 수치는 52개 원소 조성비를 이용한 v1 모델의 추정치입니다. "
-                    "실제 결정상·측정 조건·전하 균형은 포함하지 않습니다. 다른 소재를 입력하면 비교할 수 있습니다.")
+            pretty = pd.DataFrame({
+                "화학식": data["formula"].to_list(),
+                "예측 이온전도도 (S/cm)": data["conductivity_S_per_cm"].map(lambda v: f"{v:.4e}").to_list(),
+                "log₁₀(S/cm)": data["log10_conductivity"].map(lambda v: f"{v:.4f}").to_list(),
+            })
+            st.dataframe(pretty, use_container_width=True, hide_index=True)
+            st.caption("수치가 작은 소재도 정확히 구분할 수 있도록 이온전도도를 지수 형태로 표시했습니다.")
 
-        with st.expander("결과 저장·비교 목록 관리", expanded=False):
-            st.download_button(
-                "📥 예측 결과 CSV 저장",
-                data=data.to_csv(index=False).encode("utf-8-sig"),
-                file_name="SSE_AI_predictions.csv", mime="text/csv",
+            fig = px.scatter(
+                data, x="log10_conductivity", y="formula",
+                text=data["conductivity_S_per_cm"].map(lambda v: f"{v:.2e}"),
+                labels={"formula": "전해질", "log10_conductivity": "이온전도도 (S/cm, 로그 눈금)"},
+                title="소재별 AI 예측 이온전도도",
+                custom_data=["conductivity_S_per_cm"],
             )
-            if st.button("🗑️ 비교 목록 지우기"):
-                st.session_state.results = []
-                st.rerun()
+            fig.update_traces(
+                mode="markers+text", textposition="middle right",
+                marker={"size": 14, "color": "#4c9bef"},
+                hovertemplate="%{y}<br>AI 예측값: %{customdata[0]:.4e} S/cm<extra></extra>",
+            )
+            min_log = float(data["log10_conductivity"].min())
+            max_log = float(data["log10_conductivity"].max())
+            low, high = int(np.floor(min_log)), int(np.ceil(max_log))
+            ticks = list(range(low, high + 1))
+            if len(ticks) <= 18:
+                fig.update_xaxes(
+                    tickmode="array", tickvals=ticks,
+                    ticktext=[f"10<sup>{v}</sup>" for v in ticks],
+                )
+            fig.update_xaxes(range=[min_log - 0.6, max_log + 1.7], showgrid=True)
+            fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(data["formula"].tolist())))
+            fig.update_layout(height=max(310, 65 * len(data) + 140), margin=dict(l=10, r=35, t=55, b=20))
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption("오른쪽에 있는 점일수록 AI **예측** 이온전도도가 높습니다. 점 옆의 값은 실험값이 아닙니다.")
+            if len(data) >= 2:
+                best = data.loc[data["conductivity_S_per_cm"].idxmax()]
+                worst = data.loc[data["conductivity_S_per_cm"].idxmin()]
+                ratio = float(best["conductivity_S_per_cm"] / worst["conductivity_S_per_cm"])
+                st.info(f"**자동 결과 해석:** 입력한 {len(data)}개 소재 중 모델이 가장 높게 예측한 것은 "
+                        f"**{best['formula']}** ({best['conductivity_S_per_cm']:.3e} S/cm)입니다. "
+                        f"가장 낮은 예측값과의 차이는 약 **{ratio:.1f}배**입니다. "
+                        "이는 해당 모델의 후보 순위이며 실제 실험 순위나 합성 가능성을 보증하지 않습니다.")
+            else:
+                st.info("**결과 해석:** 위 수치는 52개 원소 조성비를 이용한 v1 모델의 추정치입니다. "
+                        "실제 결정상·측정 조건·전하 균형은 포함하지 않습니다. 다른 소재를 입력하면 비교할 수 있습니다.")
+
+            with st.expander("결과 저장·비교 목록 관리", expanded=False):
+                exported = data.copy()
+                exported["prediction_model"] = "Extra Trees v1"
+                exported["feature_count"] = len(feature_columns)
+                exported["result_type"] = "AI prediction, not measurement"
+                st.download_button(
+                    "현재 표시 결과 CSV 저장",
+                    data=exported.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="SSE_AI_predictions_v1.csv", mime="text/csv",
+                )
+                if st.button("🗑️ 비교 목록 지우기"):
+                    st.session_state.results = []
+                    st.rerun()
+
+            st.markdown("#### 관심 소재 원본 자료 확인")
+            st.caption("비교 후보 중 한 소재를 선택하면 문헌 측정값 조회 화면으로 이동합니다. 문헌에 없는 조성은 결과가 없을 수 있습니다.")
+            selected_formula = st.selectbox(
+                "문헌에서 확인할 소재", data["formula"].tolist(), key="research_selected_material",
+            )
+            st.button("선택 소재의 문헌 기록 보기", key="research_open_literature",
+                      on_click=open_material_literature, args=(selected_formula,))
+
     else:
         st.caption("화학식을 예측하면 이곳에 비교표와 그래프가 나타납니다.")
 
 if selected_page == "database":
     st.subheader("OBELiX 고체전해질 소재 데이터베이스")
-    st.write("공식 OBELiX **학습 데이터**에서 화학식, 소재 계열, 문헌 이온전도도와 DOI를 검색합니다.")
+    st.caption("OBELiX 학습 자료에서 화학식, 소재 계열, 실험값, DOI를 검색합니다. 검색 결과를 소재 비교 목록에 추가할 수 있습니다.")
     st.caption("공식 최종 테스트 데이터는 이 검색 기능에 포함하지 않습니다. 데이터 출처: NRC-Mila/OBELiX (CC BY 4.0).")
     st.link_button("📖 OBELiX 공식 출처", DATASET_PAGE)
 
-    if st.button("📥 소재 데이터베이스 불러오기", use_container_width=True):
-        st.session_state.db_opened = True
-
+    # 로컬 OBELiX CSV를 자동으로 읽습니다. 사용자가 수동으로 불러오기 버튼을 누를 필요가 없습니다.
+    st.session_state.db_opened = True
     if st.session_state.db_opened:
         try:
             with st.spinner("OBELiX 학습 데이터를 읽는 중..."):
@@ -940,7 +960,7 @@ if selected_page == "analysis":
 
 if selected_page == "validation":
     st.subheader("📈 AI 모델 성능 검증")
-    st.info("**왜 만들었나요?** 예측이 잘 맞는 사례만 보여주면 모델의 한계를 알기 어렵습니다. "
+    st.caption("예측이 잘 맞는 사례만 보여주면 모델의 한계를 알기 어렵습니다. "
             "개발용 내부 검증, 별도 공식 테스트, 조성·논문 분리 교차검증을 구분해 모델의 일반화 가능성과 오차를 평가합니다.")
     st.caption("내부 검증·공식 테스트·교차검증은 평가 자료와 목적이 다르므로 숫자만으로 모델 순위를 판단하지 않습니다.")
     vcol1, vcol2, vcol3 = st.columns(3)
@@ -1565,8 +1585,8 @@ def v292_substitution_predict(base_formula: str, source: str, target: str,
 def v294_apply_substitution_preset():
     preset = st.session_state.get("v293_sim_preset", "직접 입력")
     defaults = {
-        "Cl → Br · PPT 사례": ("Li6PS5Cl", "Cl", "Br"),
-        "Ge → Sn · 추가 사례": ("Li10Ge(PS6)2", "Ge", "Sn"),
+        "Cl → Br · 아지로다이트": ("Li6PS5Cl", "Cl", "Br"),
+        "Ge → Sn · LGPS계": ("Li10Ge(PS6)2", "Ge", "Sn"),
     }
     if preset in defaults:
         base, old, new = defaults[preset]
@@ -1584,8 +1604,8 @@ def v294_apply_substitution_preset():
 
 
 if selected_page == "simulation":
-    st.subheader("🧪 조성 변경 시뮬레이션")
-    st.info("**왜 만들었나요?** 가능한 치환 조성을 하나씩 입력하는 수고를 줄이고, 실험 전에 원소 치환에 따른 전도도 **예측 경향**을 탐색하기 위한 기능입니다. "
+    st.markdown("## 조성 설계 · 원소 치환")
+    st.caption("0~100% 범위에서 치환 조성을 자동 생성하고 v1·v2 모델의 **예측 경향**을 비교합니다. "
             "화학식과 치환 원소를 정하면 0~100%를 5% 간격으로 나눈 21개 가상 조성을 자동 비교합니다.")
     st.caption("v1 = 원소 조성비 52개 특징 모델 · v2 = 원소 조성비 52개 + 원소 물성 7개(총 59개) 특징 모델. "
                "v2가 더 정확하다고 가정하지 않습니다.")
@@ -1595,7 +1615,7 @@ if selected_page == "simulation":
     if st.session_state.get("v294_sim_applied") != st.session_state["v293_sim_preset"]:
         v294_apply_substitution_preset()
     st.radio(
-        "예시 선택", ["Cl → Br · PPT 사례", "Ge → Sn · 추가 사례", "직접 입력"],
+        "예시 선택", ["Cl → Br · 아지로다이트", "Ge → Sn · LGPS계", "직접 입력"],
         horizontal=True, key="v293_sim_preset", on_change=v294_apply_substitution_preset,
     )
     chosen_mode = st.session_state["v293_sim_preset"]
@@ -2592,25 +2612,26 @@ def v12_check_split_overlap() -> dict:
 
 if selected_page == "data_quality":
     st.subheader("🧾 데이터 품질 · 동일 조성의 반복 측정값 분석")
-    st.info("**왜 만들었나요?** 같은 화학식에서도 문헌마다 전도도 측정값이 다를 수 있습니다. "
+    st.caption("같은 화학식에서도 문헌마다 전도도 측정값이 다를 수 있습니다. "
             "자료를 무작정 합치지 않고 개별 실험값·논문 DOI·차이의 크기를 확인해 데이터 신뢰성을 검토하기 위한 기능입니다.")
     st.write("원본 실험값과 논문 출처를 보존하면서 반복 측정 조성을 검색하고, 검토할 조성을 순위로 찾아볼 수 있습니다.")
     st.caption("원본 실험값과 논문 DOI를 조회합니다. 로그 중앙값은 기존 AI 모델에 적용되지 않은 분석용 대표값입니다.")
     st.caption("데이터: OBELiX 공식 **학습** CSV만 사용 · 공식 테스트셋은 불러오지 않음 · 단위 S/cm")
 
-    if st.button("🔎 원본 데이터의 동일 조성·반복 측정 분석 시작", use_container_width=True, key="v12_run_audit"):
+    # 자료가 배포 폴더에 존재하면 별도 '분석 시작' 버튼 없이 즉시 검색할 수 있습니다.
+    # 동일 접속 중에는 첫 분석 결과를 재사용하여 메뉴 이동 시 불필요한 반복 계산을 피합니다.
+    if "v12_audit_result" not in st.session_state:
         try:
-            with st.spinner("공식 학습용 측정 기록을 확인하고 화학식별로 분석하는 중..."):
+            with st.spinner("문헌 측정 기록을 불러오는 중..."):
                 data_raw = load_database()
                 data_records, data_meta = v12_audit_records(data_raw)
                 data_summary = v12_group_measurements(data_records)
                 if data_summary.empty:
                     raise ValueError("유효한 측정 데이터가 없습니다.")
                 st.session_state["v12_audit_result"] = (data_records, data_meta, data_summary)
-            st.success("데이터 품질 분석을 완료했습니다.")
         except Exception as exc:
             st.session_state.pop("v12_audit_result", None)
-            st.error("분석에 실패했습니다. 인터넷 연결 또는 OBELiX_train.csv 파일을 확인해 주세요.")
+            st.error("문헌 자료를 불러오지 못했습니다. OBELiX_train.csv 파일과 실행 로그를 확인해 주세요.")
             st.code(str(exc))
 
     if "v12_audit_result" in st.session_state:
@@ -3047,7 +3068,7 @@ def v27_composition_key(formula):
 
 
 if selected_page == "structure":
-    st.info("**왜 만들었나요?** 화학식만으로는 이온이 이동하는 통로와 결정 대칭성을 알 수 없습니다. "
+    st.caption("화학식만으로는 이온이 이동하는 통로와 결정 대칭성을 알 수 없습니다. "
             "같은 조성의 공간군·격자상수·논문 구조 기록을 비교하고 구조 특징을 AI에 넣었을 때의 연구 결과를 살펴보기 위해 개발했습니다.")
     st.caption("**CIF(Crystallographic Information File, 씨아이에프)**는 격자와 원자 배열 등 결정구조 정보를 담는 파일 형식입니다. "
                "CIF 처리 완료는 실제 전도도 측정 시료와 구조가 일치한다는 증거가 아닙니다.")
