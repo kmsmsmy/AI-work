@@ -1,0 +1,21 @@
+﻿file,sha256,status,notes
+SSE_AI_Lab_18차_외부출처검토자료.zip,501c8cfb53b1863a4c95924573d9aad6aae66bc295dcfd5ee85d123be9678fdc,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_19차_재현성점검자료.zip,b4220b5d5a3f8c9a6df654094538bc5b9848c279c414cc04556b9b0197d707d1,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_20차_모의심사_추가분석자료.zip,8e4ede4859ff2450fabbb477cc11bf7f3b5b5da59dcfe97720dfafa2216bf7f5,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_21차_통합재현자료_내부검토용.zip,b1530c77d614e3b79f8374b69ffc32582da215d1d1431b857edb31f24fc26dca,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_22차_추가검토자료.zip,3a93cbcc2f7a9185c35ff00b2d164a22ea8f410b6d41a770980e0d8c03e587be,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_AD분석_재현자료.zip,ff77fc7b93593892d0fc86f82461612b8e3e4ec15918050343065e023ce64ef4,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_SHAP분석_재현자료.zip,c8d2f376b34d3e7f38b6d9168f6757e2ee52bc6f9a801cb669a0befec8010e27,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_v14_CV_results(2).zip,da4e8241f0193def34ecb97fa33e64fc011d2ee28353e3d57dbe8f1571e67979,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_v16_data_audit_results(2).zip,7bb3aa0b5796eec4cbce293bccf7a7c0b33b7c4ec6517e98a243c4c71c8f48df,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_v28_structure_model_results(2).zip,27f48fff7e5ce03cab1f9fe07ddf5b421c9c16f1de21b5b317433094b8c0b97f,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_불확실성분석_재현자료.zip,77aba02221298d280ccdebb69a2897f93fbda66a2fda64f27d797ae30da4a5f0,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_외부평가_재현자료.zip,940b0cfe2cfe79b8f7c225eb6d738fdd5e5c6329d88f9f907f82edf804585e25,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_원문추적성_검토자료.zip,c454f1c9bd47d6c9ae7071109633d66f6b1b304e8a0590b316b746a32a0a44ed,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_중첩검증_재현자료.zip,db1737a815a6362a18ab4f3587931186eca3950164cddffadfbde500932f6af4,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_추가모델_검증자료.zip,43fa492e256f43bc5cc27d4b6cc776ed613107da613ab92eabecc61483450027,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_AI_Lab_학습곡선_재현자료.zip,740c17ebf82dbc2a6ef47d114e867b7aa4eef8c825104914e4c5cf617d1dc077,internal only / not bundled,Input or archived research material; use exact script-specific arguments.
+SSE_v12_original_valid_measurements.csv,UNVERIFIED,missing exact bytes,"v14/v28 input, retain original order and compare recorded hash where available"
+SSE_v12_duplicate_composition_summary.csv,UNVERIFIED,missing exact bytes,v14 notebook checks 362 compositions
+original OBELiX train.csv (478 rows),UNVERIFIED,missing exact bytes,need original download and source version/commit
+SSE_AI_Lab_v30_3_전체프로젝트.zip,UNVERIFIED,not materialized,"verify app.py, model artifact hashes, dependency versions, source commit"
